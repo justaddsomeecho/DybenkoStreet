@@ -36,6 +36,9 @@ var camera_distance=2.16
 var quitting=false
 var previous_position=Vector3.ZERO
 var previous_phase=0.
+var previous_speed=0.
+var previous_light_lag=0.
+var light_lag=0.
 var previous_facing=0.
 var facing=0.
 
@@ -231,6 +234,8 @@ func _physics_process(dt):
  if quitting or opening!=null:return
  previous_position=player.position
  previous_phase=phase
+ previous_speed=speed
+ previous_light_lag=light_lag
  previous_facing=facing
  var axis=Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W))).normalized()
  if axis==Vector2.ZERO:axis=stick(JOY_AXIS_LEFT_X,JOY_AXIS_LEFT_Y)
@@ -242,6 +247,10 @@ func _physics_process(dt):
  speed=lerpf(speed,Vector2(actual.x,actual.z).length(),1.-exp(-dt*13))
  if not dir.is_zero_approx():
   facing=lerp_angle(facing,atan2(-dir.x,-dir.z),1.-exp(-dt*12.))
+ # A turn pulls the light behind the body. Filter the signed rate across
+ # the +/-PI seam and let the offset settle even when walking stops.
+ var turn_rate=angle_difference(previous_facing,facing)/dt
+ light_lag=lerpf(light_lag,clampf(-.022*turn_rate,-.10,.10),1.-exp(-dt/.09))
  phase+=dt*speed*4.56
  tracks.advance(phase,player.position,facing)
 func _process(dt):
@@ -260,11 +269,11 @@ func _process(dt):
  var blend=Engine.get_physics_interpolation_fraction()
  officer.position=(previous_position-player.position)*(1.-blend)
  officer.rotation.y=lerp_angle(previous_facing,facing,blend)
- var motion=clampf(speed/1.94,0.,1.)
- for arm in officer.arms:arm[1].rotation=Vector3.ZERO
- officer.pose(lerpf(previous_phase,phase,blend),motion,timer+film.DURATION)
+ var motion=clampf(lerpf(previous_speed,speed,blend)/1.94,0.,1.)
+ var stride_phase=lerpf(previous_phase,phase,blend)
+ officer.pose(stride_phase,motion,timer+film.DURATION)
  update_camera(dt)
- film.carry(timer,motion)
+ film.carry(timer,motion,stride_phase,lerpf(previous_light_lag,light_lag,blend))
  var buzz=update_effects(film.DURATION+timer)
  audio.advance(phase,player.position,timer,buzz)
 

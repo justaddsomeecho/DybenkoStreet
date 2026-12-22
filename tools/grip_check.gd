@@ -104,7 +104,8 @@ func check(prop:Node3D,t:float,label:String):
  if prop==torch or (prop==folder and t>=6.35):
   var gap=maxf(gaps[0],gaps[1]) if prop==folder else gaps[0]
   worst_gap[label]=maxf(worst_gap.get(label,0.),gap*1000)
-  if gap>.010:fail(label+" lost grip",t)
+  var limit=.004 if prop==folder else .001
+  if gap>limit:fail(label+" lost grip",t)
 
 func place(t):
  if t<39.:
@@ -114,8 +115,9 @@ func place(t):
  else:
   if w.opening!=null:w.begin_play(true)
   var motion=clampf((t-40.)*.5,0.,1.)
-  actor.pose((t-39.)*9.67,motion,t)
-  w.film.carry(t-39.,motion)
+  var phase=(t-39.)*8.8464
+  actor.pose(phase,motion,t)
+  w.film.carry(t-39.,motion,phase,.10*sin((t-39.)*4.))
  w.update_effects(t)
 
 func pictures(t):

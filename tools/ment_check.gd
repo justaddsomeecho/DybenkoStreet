@@ -40,6 +40,16 @@ func exercise():
    w.opening.display(t)
   elif t==39.:
    w.begin_play(true)
+   var nodes=[w.film.props.torch]+officer.hands[0]+officer.hands[1]
+   var previous=[]
+   for node in nodes:previous.append(node.global_transform)
+   officer.pose(0.,0.,t)
+   w.film.carry(0.,0.)
+   for j in nodes.size():
+    var delta=previous[j].affine_inverse()*nodes[j].global_transform
+    assert(delta.origin.length()<.0001)
+    assert(delta.basis.x.distance_to(Vector3.RIGHT)<.0001)
+    assert(delta.basis.y.distance_to(Vector3.UP)<.0001)
   else:
    officer.pose(.46,1.,t)
    w.film.carry(2.,1.)

@@ -100,9 +100,9 @@ void fragment(){
   vec2 coord=(tile.xy+folded)/vec2(1536.,1024.);
   base=mix(base,texture(portrait,coord).rgb,.57);
   k=(k==57)?11:6;
- }else if(k==58){
+ }else if(k==58 || k==59){
   base=texture(portrait,UV).rgb;
-  k=7;
+  k=(k==59)?11:7; // Cloth at the neckline, metal on the badges.
  }
  vec4 a=texture(field,st*.198);
  vec4 b=texture(field,st*.759+.43);
@@ -230,7 +230,7 @@ void fragment(){
  }else if(k==10){
   vec3 skin=texture(portrait,UV).rgb;
   // The secondary portrait follows the mesh, independent of the camera.
-  vec2 profile_uv=(vec2(1152.,704.)+COLOR.rg*vec2(128.,160.))/vec2(1536.,1024.);
+  vec2 profile_uv=(vec2(1184.,608.)+COLOR.rg*vec2(128.,288.))/vec2(1536.,1024.);
   skin=mix(skin,texture(portrait,profile_uv).rgb,COLOR.b);
   base=skin*vec3(1.12,1.08,1.06);
   shine=.023;

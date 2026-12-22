@@ -81,12 +81,24 @@ func curl(i,angles):
  for j in 3:
   hands[i][1+j].rotation.z=(1-2*i)*angles[j]
 
-func relax():
+func current_curl(i):
+ var h=hands[i]
+ return (1-2*i)*Vector3(h[1].rotation.z,h[2].rotation.z,h[3].rotation.z)
+
+func free_hands(phase,amount,t):
  for i in 2:
   var s=2*i-1
   var hand=hands[i]
-  hand[0].transform=Transform3D(Basis.IDENTITY,palm_rest(i))
-  curl(i,RELAXED)
+  # Analytic shoulder velocity keeps skips and offline renders deterministic.
+  # Rotate around the cuff, compensating the palm origin on every sample.
+  var swing=phase+i*PI
+  var velocity=.31*amount*sin(swing)*(4.56*1.94*amount)
+  var breath=sin(t*2.7-.38+i*.32)
+  var lag=-.036*velocity
+  var tilt=Basis.from_euler(Vector3(lag+.019*breath,0.,s*.012*sin(t*1.8+i)))
+  hand[0].transform=Transform3D(tilt,palm_rest(i)+WRIST-tilt*WRIST)
+  var flex=.019*breath+.042*amount*cos(swing-.63)
+  curl(i,RELAXED+Vector3(.58,.94,.76)*flex)
   hand[4].rotation=Vector3(.39,0,-s*.34)
   hand[5].rotation=Vector3(-.43,0,-s*.25)
 
@@ -110,9 +122,12 @@ func grasp_file(i,frame,bend,weight):
  var wrist=palm.to_global(WRIST)
  palm.global_basis=palm.global_basis.orthonormalized().slerp(frame.basis,weight)
  palm.global_position=wrist-palm.global_basis*WRIST
- curl(i,RELAXED.lerp(Vector3(.17,-.09,-.065),weight))
+ curl(i,current_curl(i).lerp(Vector3(.17,-.09,-.065),weight))
  var first=Vector3(-s*.040,-.026,.017).lerp(Vector3(-s*.049,-.009,.003),bend)
  var second=Vector3(-s*.013,-.020,.040).lerp(Vector3(s*.0175,-.043,.010),smoothstep(.2,.82,bend))
+ # Keep the thumb pad on the cover while the fingertips roll under its edge.
+ var pinch=smoothstep(.37,.58,bend)*(1.-smoothstep(.62,.79,bend))
+ second+=Vector3(s*.004,0,.003)*pinch
  oppose(i,first,second,weight)
 
 # Copy local transforms after the director has applied the final hand and head IK.
@@ -121,7 +136,6 @@ func sync_skin():
   skeleton.set_bone_pose(i,joints[i].transform)
 
 func pose(phase,amount,t):
- relax()
  var breath=.003*sin(t*2.7)
  var sway=.019*amount*sin(phase)
  var bob=-.039*amount*(.5+.5*cos(phase*2.))
@@ -152,4 +166,5 @@ func pose(phase,amount,t):
   legs[i][1].rotation.x=-knee
   legs[i][2].rotation.x=roll-hip+knee
   arms[i][0].rotation=Vector3(-.131-stride*.31,.06*s,s*(.064+.029*sin(t*1.8)))
-  arms[i][1].rotation.x=.32+amount*.125-stride*.063
+  arms[i][1].rotation=Vector3(.32+amount*.125-stride*.063,0.,0.)
+ free_hands(phase,amount,t)

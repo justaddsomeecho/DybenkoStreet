@@ -106,25 +106,33 @@ func flashlight(palm,target):
 
 # Match the last inspection pose even when the introduction is skipped.
 # Keep the flashlight in the same hand as control passes to the player.
+var inspection_goal
 var last_grip
 var last_beam
 var last_head
 var last_trunk
 func handoff():
  direct(DURATION)
- last_grip=actor.to_local(props.torch.position)
+ # Reuse the pre-IK target. The torch already includes the reach correction.
+ last_grip=actor.to_local(inspection_goal)
  last_beam=actor.global_basis.inverse()*beam
  last_head=actor.head.rotation
  last_trunk=actor.trunk.rotation
  w.winter.set_shader_parameter("key_tint",Vector3.ZERO)
 
-func carry(t,motion):
+func carry(t,motion,phase=0.,turn_lag=0.):
  var blend=smoothstep(0.,.85,t)
  actor.head.rotation=last_head.lerp(actor.head.rotation,blend)
  actor.trunk.rotation=last_trunk.lerp(actor.trunk.rotation,blend)
  var local_grip=Vector3(-.25,1.14+.025*sin(t*2.7),-.408+.046*motion)
+ # Solve the entire grip from the moving light. Let the beam trail the
+ # wrist slightly on each stride without rotating fingers off the handle.
+ local_grip+=motion*Vector3(.012*sin(phase-.4),-.009*cos(2.*phase-.6),.012*cos(phase-.4))
+ local_grip=local_grip.rotated(Vector3.UP,turn_lag*.5)
  var palm=reach(0,actor.to_global(last_grip.lerp(local_grip,blend)),1.)
- var along=last_beam.lerp(Vector3(.092,-.54,-1.),blend)
+ # Let the beam settle 120 ms after the arm, keeping the glove rigid on the light.
+ var aim=Vector3(.092-.016*motion*sin(phase-.75),-.54-.012*motion*cos(2.*phase-1.1),-1.)
+ var along=last_beam.lerp(aim.rotated(Vector3.UP,turn_lag),smoothstep(0.,.97,t))
  flashlight(palm,palm+actor.global_basis*along)
  props.torch.visible=actor.visible
  beam_strength=lerpf(.425,.82,blend)
@@ -149,15 +157,22 @@ func briefing(t):
  props.cover.visible=lift<.19
  # Pinch the edges first. Turn the palms up and slide the fingers under
  # the covers only once the file has cleared the car.
- var bend_hand=smoothstep(.15,.43,lift)
+ var bend_hand=smoothstep(6.84,7.36,t)
+ # Draw both palms in as the thumbs give way to the supporting fingers.
+ var tuck=ramp(bend_hand,.36,.62)*(1.-ramp(bend_hand,.65,.85))
+ var support=ramp(bend_hand,.54,.67)*(1.-ramp(bend_hand,.8,.91))
+ var prepare_grip=ramp(t,5.24,5.60)*(1.-grab)
  for i in range(2):
   var s=i*2-1
   var pos=Vector3(.137*s,.042,.192).lerp(Vector3(.105*s,-.0282,.182),bend_hand)
   pos+=Vector3(.040*s,-.019,0)*sin(bend_hand*PI)
+  pos+=Vector3(-s*.012*tuck,.0025*support,0.)
   pos+=Vector3(.062*s,.141,.063)*sin(grab*PI)
   var frame=f.global_transform.translated_local(pos)
   frame=frame.rotated_local(Vector3.BACK,-s*PI*.5*bend_hand).rotated_local(Vector3.RIGHT,PI*.5)
   reach(i,frame*actor.WRIST,smoothstep(0.,1.,grab),true)
+  # Open before reaching, then let the solved pinch take full control.
+  actor.curl(i,actor.current_curl(i).lerp(Vector3(.08,.095,.055),prepare_grip))
   actor.grasp_file(i,frame,bend_hand,grab)
  var pulse=pow(.5+.5*cos(t*4.86),6.)
  key=car(Vector3(-.53,1.92,1.58))
@@ -238,6 +253,7 @@ func inspection(t):
  pt+=Vector3(.061*sin(t*1.83),.016*sin(t*2.16),.027*cos(t*2.094))
  pt.y-=up*.79
  var goal=actor.to_global(Vector3(-.226+.045*cos(t*1.49),1.166+.048*sin(t*1.16)+.134*light-.114*up,-.492-.102*lean+.11*up))
+ inspection_goal=goal
  var palm=reach(0,goal,light)
  flashlight(palm,bed(pt).lerp(palm+Vector3(.1,-1.,0),1.-light))
  beam_strength=ramp(t,18.48,18.56)*.425
@@ -301,7 +317,6 @@ func inspection(t):
 
 func direct(t):
  actor=w.officer
- for arm in actor.arms:arm[1].rotation=Vector3.ZERO
  props.folder.visible=t<11.75
  props.cover.visible=false
  props.torch.visible=t>=15.5

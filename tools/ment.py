@@ -26,6 +26,7 @@ surface = {
     13: (7, "866037"), 14: (7, "c02418"), 15: (6, "382e28"),
     16: (6, "69553f"), 17: (6, "c1b6a4"), 18: (10, "ffffff"),
     19: (58, "ffffff"), 20: (9, "845e48"),
+    21: (59, "ffffff"),  # Shirt and tie mapped on the greatcoat.
 }
 # Bone indices match the pivot order in game/officer.gd.
 SPINE, HEAD, HEM = range(3)
@@ -150,23 +151,20 @@ def bind(p, normal, part, name, side, index, rings):
     elif part in ("Head", "Service cap"):
         # A rigid translation preserves the sculpt from brow through chin.
         # Only the throat and the lower ends of the ear flaps join the coat.
-        y -= .108
-        neck = ramp(1.478,1.541,y)
-        z -= .067*neck
+        y -= .093
+        neck = ramp(1.478,1.533,y)
+        z -= .029*neck
         if name.startswith(("Face |", "Head |")) or part == "Service cap":
             assert neck == 1., "The neck blend must end below the jaw"
         # Seat both badges and their relief against the felt in profile.
         if name.startswith(("Cap | sunburst","Cap | gilt rays","Enamel | crown")):
-            z += .003 + .11*(p.z-1.906)
+            z += .003 + .11*(p.z-1.891)
         if name.startswith(("Cap | wreath","Enamel | badge")):
             z += .003
         weights = [(SPINE, 1-neck), (HEAD, neck)]
     else:
         y *= .958
         z -= .026*ramp(1.28,1.54,y)
-        if name.startswith(("Shirt |", "Tie |")):
-            y -= .018
-            z += .009
         if name.startswith(("Rank |", "Epaulette |", "Shoulder board")):
             y += .002
         if name.startswith("Collar | underfold"):
@@ -210,41 +208,46 @@ for obj in sorted(bpy.context.scene.objects, key=lambda o: o.name):
     transform = evaluated.matrix_world
     nmat = transform.to_3x3().inverted().transposed()
     side = -1 if transform.translation.x > 0 else 1
-    k, tint = surface[int(mesh.materials[0].name[:2])]
-    rgb = tuple(c/255 for c in bytes.fromhex(tint))
+    materials = []
+    for material in mesh.materials:
+        k, tint = surface[int(material.name[:2])]
+        materials.append((k, tuple(c/255 for c in bytes.fromhex(tint))))
     layer = mesh.uv_layers.active.data
+    face = obj.name.startswith("Face |")
+    if face:
+        profile = mesh.uv_layers["Profile"].data
+        cheek = mesh.attributes["Cheek blend"].data
     corners = mesh.corner_normals
-    smooth = cheek_normals(mesh) if obj.name.startswith("Face |") else {}
+    smooth = cheek_normals(mesh) if face else {}
     rings = None
     if part == 'Gloves' and obj.name.startswith(('Index','Middle','Ring','Little','Glove | thumb')):
         rings = glove_rings(obj, mesh, transform)
     cache = {}
     for tri in mesh.loop_triangles:
+        k, rgb = materials[tri.material_index]
         # Godot uses clockwise front faces. Preserve hard edges and UV splits.
         for loop in reversed(tri.loops):
             idx = mesh.loops[loop].vertex_index
             tex = layer[loop].uv
             n = smooth.get(idx, corners[loop].vector)
-            key = idx, n[:], tex[:]
+            side_uv = profile[loop].uv[:] if face else None
+            key = idx, n[:], tex[:], tri.material_index, side_uv
             if key not in cache:
                 cache[key] = len(vertices)
                 p = transform @ mesh.vertices[idx].co
                 pos, normal, (ids, influence) = bind(p, nmat @ n, part, obj.name, side, idx, rings)
                 vertices.append(pos)
                 normals.append(normal)
-                uv.append((tex.x,1-tex.y) if k in (10,58) else tex[:])
-                if k == 10:
-                    # Pack a second projection of the supplied profile into the
-                    # unused face tint. Fade it in only across the outer cheeks.
-                    # Restrict the sample to the strip behind the nasolabial
-                    # fold. The neighbouring nose and mouth belong to the
-                    # frontal UVs and must never wrap onto either cheek.
-                    px = 1216 + (abs(p.x)-.028)*540 + (p.y+.106)*410
-                    py = 715+(1.772-p.z)/.000848
-                    mix = ramp(.029,.053,abs(p.x))*ramp(722,743,py)*(1-ramp(795,825,py))
-                    if not obj.name.startswith("Face |"):
-                        mix = 0.
-                    colors.append((np.clip((px-1152)/128,.49,.87),np.clip((py-704)/160,.15,.68),mix*.72,1.))
+                uv.append((tex.x,1-tex.y) if k in (10,58,59) else tex[:])
+                if face:
+                    # Store the authored profile UV and point mask in the skin
+                    # color channels. Match the atlas rectangle in winter.gdshader.
+                    u = (side_uv[0]*1536-1184)/128
+                    v = ((1-side_uv[1])*1024-608)/288
+                    assert 0 <= u <= 1 and 0 <= v <= 1, (u,v,side_uv)
+                    colors.append((u, v, cheek[idx].value, 1.))
+                elif k == 10:
+                    colors.append((0., 0., 0., 1.))  # Throat uses only the front UV.
                 else:
                     colors.append((*rgb, 1.))
                 kinds.append((k,0.))

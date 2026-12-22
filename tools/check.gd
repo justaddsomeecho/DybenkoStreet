@@ -2,10 +2,11 @@ extends SceneTree
 var w
 var failed=false
 func _initialize():call_deferred("exercise")
-func key(code,pressed=true,alt=false,echo=false):
+func key(code,pressed=true,alt=false,echo=false,location=KEY_LOCATION_UNSPECIFIED):
  var e=InputEventKey.new()
  e.keycode=code
  e.physical_keycode=code
+ e.location=location
  e.pressed=pressed
  e.alt_pressed=alt
  e.echo=echo
@@ -173,7 +174,22 @@ func exercise():
  check(w.player.position.z>26. and w.player.position.z<27.2,"Patrol car collision "+str(w.player.position))
  w.player.position=Vector3(0.,.02,36.)
  key(KEY_W)
- await frames(2900)
+ key(KEY_SHIFT,true,false,false,KEY_LOCATION_RIGHT)
+ await frames(25)
+ check(absf(w.player.velocity.length()-1.94)<.01,"Right Shift leaves pace unchanged")
+ key(KEY_SHIFT,false,false,false,KEY_LOCATION_RIGHT)
+ key(KEY_SHIFT,true,false,false,KEY_LOCATION_LEFT)
+ await frames(25)
+ check(absf(w.player.velocity.length()-2.70)<.01,"Left Shift accelerates walking")
+ key(KEY_SHIFT,false,false,false,KEY_LOCATION_LEFT)
+ await frames(25)
+ check(absf(w.player.velocity.length()-2.70)<.01,"Fast walking persists after Shift release")
+ key(KEY_SHIFT,true,false,false,KEY_LOCATION_LEFT)
+ key(KEY_SHIFT,true,false,true,KEY_LOCATION_LEFT)
+ key(KEY_SHIFT,false,false,false,KEY_LOCATION_LEFT)
+ await frames(20)
+ check(absf(w.player.velocity.length()-1.94)<.01,"Second Shift tap restores walking and ignores key repeat")
+ await frames(2825)
  key(KEY_W,false)
  check(w.player.position.z< -47. and w.player.position.z> -49.,"Walk full street to opposite barrier "+str(w.player.position))
  w.player.position=Vector3(1.6,.02,6.1)

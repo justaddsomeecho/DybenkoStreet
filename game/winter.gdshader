@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, fog_disabled;
 uniform sampler2D depths : filter_nearest, repeat_disable;
 uniform sampler2D field : repeat_enable,filter_linear_mipmap_anisotropic;
+uniform sampler2D grocery_print : source_color,repeat_disable,filter_linear_mipmap_anisotropic;
 uniform sampler2D portrait : source_color,repeat_disable,filter_linear_mipmap_anisotropic;
 uniform sampler2D atlas : source_color,repeat_disable,filter_linear_mipmap_anisotropic;
 uniform vec4 lamps[32];
@@ -28,7 +29,7 @@ void vertex(){
  local_n=NORMAL;
 }
 vec3 fog_tint(vec3 dir){
- return mix(vec3(.245,.297,.326),vec3(.058,.093,.149),smoothstep(-.05,.56,dir.y));
+ return mix(vec3(.132,.178,.161),vec3(.024,.047,.055),smoothstep(-.05,.56,dir.y));
 }
 float lamp_shadow(int i,vec3 ray,float nl){
  vec3 r=abs(ray);
@@ -159,6 +160,33 @@ void fragment(){
   base+=vec3(.07,.1,.132)*skyline+.103*pow(1.-abs(dot(v,n)),2.);
   shine=.94;
   power=114.;
+ }else if(k==100 || k==101){
+  // Terrazzo floor and glazed green dado, with narrow mortar joints.
+  vec2 plane=k==100?p.xz:st;
+  vec2 tile=plane/(k==100?.49:.173);
+  vec2 gap=abs(fract(tile)-.5);
+  float inset=.5-max(gap.x,gap.y);
+  float grout=smoothstep(.002,.016+fwidth(inset),inset);
+  vec2 index=floor(tile);
+  float tone=fract(sin(dot(index,vec2(36.2,75.4)))*374.35);
+  base*=.91+.13*tone+.21*grit;
+  if(k==100){
+   base*=.84+.24*texture(field,plane*3.1).b;
+   if(mod(index.x+index.y,2.)<.5)base*=vec3(.68,.75,.73);
+   // Speckled perimeter border.
+   if(abs(p.x-15.)<.22 || abs(p.x-23.)<.22)base*=vec3(.46,.61,.57);
+  }
+  base=mix(base*.44,base,grout);
+  shine=(.13+.14*stain)*grout;
+  power=42.;
+ }else if(k>=60 && k<100){
+  int id=k-60;
+  vec2 pos=clamp(UV,.008,.992);
+  vec2 tex;
+  if(id<32)tex=(vec2(float(id%4),float(id/4))+pos)/vec2(4.,9.);
+  else tex=(vec2(float(id-32),16.)+pos)/vec2(8.,18.);
+  base*=texture(grocery_print,tex).rgb*(.95+.12*a.r);
+  shine=.023;
  }else if(k>=20){
   float tile=float(k-20);
   vec2 tex=(vec2(mod(tile,4.),floor(tile*.25))+clamp(UV,.008,.992))/vec2(4.,8.);
@@ -185,15 +213,22 @@ void fragment(){
   if(x>4.25) snow*=smoothstep(-.32,.19,snow_border(xz)+.41*(b.r-.5)+.28*grit);
   float water=smoothstep(.42,.57,a.r*.6+b.r*.35+grit*.12);
   base=mix(vec3(.185,.185,.19),vec3(.092,.112,.12),water);
-  base*=.81+1.35*grit+.32*b.r;
+  // Wheel-polished strips and salt crust between the wet tracks.
+  float rubber=1.-smoothstep(.11,.21,rut+.044*grit);
+  float grooves=texture(field,p.xz*vec2(4.5,.27)).b;
+  water=clamp(water+rubber*(.28+.28*grooves),0.,1.);
+  base*=.73+1.29*grit+.28*b.r+rubber*(.22*grooves-.26);
+  base+=vec3(.087,.078,.06)*smoothstep(.18,.32,rut)*smoothstep(.48,.78,stain);
   base=mix(base,vec3(.77,.83,.85)*(.83+grit*.61+.18*a.r),snow);
-  shine=mix(.28+water*.65,.065,snow);
+  shine=mix(.21+water*.98,.065,snow);
   power=mix(24.,115.,water);
   n=normalize(n+vec3(b.g-.5,0.,g.g-.5)*(.21-.12*water));
   ao*=.97-.28*smoothstep(5.,5.63,x);
  }else if(k==3){
   snow=1.;
-  base*=.81+.22*a.r+.12*b.r+.52*grit;
+  float crust=texture(field,st*vec2(1.23,3.8)).b;
+  base*=.62+.23*a.r+.13*b.r+.59*grit+.18*crust;
+  base*=mix(vec3(1.),vec3(.56,.51,.42),smoothstep(.52,.81,stain+.24*crust)*.65);
   shine=.115;
   power=12.;
   n=normalize(n+vec3(a.g-.5,b.r-.5,b.g-.5)*.24);
@@ -212,7 +247,7 @@ void fragment(){
    paving*=1.-.19*smoothstep(-.34,-.03,cut);
    base*=1.-.19*(1.-smoothstep(.02,.24,abs(cut)));
    base=mix(base,paving,bare);
-   shine=mix(shine,.11+.27*wet,bare);
+   shine=mix(shine,.105+.57*wet,bare);
    power=mix(power,45.,bare);
   }
  }else if(k==4){
@@ -233,7 +268,11 @@ void fragment(){
   vec2 profile_uv=(vec2(1184.,608.)+COLOR.rg*vec2(128.,288.))/vec2(1536.,1024.);
   skin=mix(skin,texture(portrait,profile_uv).rgb,COLOR.b);
   base=skin*vec3(1.12,1.08,1.06);
-  shine=.023;
+  // Break up the portrait highlights without moving the painted features.
+  float pore=texture(field,UV*47.).g-.5;
+  n=normalize(n+vec3(pore,g.g-.5,b.b-.5)*.064);
+  shine=.042;
+  power=36.;
   power=30.;
  }else if(k==11){
   vec4 strands=texture(field,st*vec2(2.2,.51));
@@ -253,7 +292,13 @@ void fragment(){
   base=mix(base,base*vec3(1.33,1.26,1.19),wear);
   base*=.86+.25*twill+.31*(nap.g-.5);
   n=normalize(n+vec3(nap.g-.5,weave.g-.5,nap.b-.5)*.23);
-  base*=.98+.043*crease+.28*(weave.g-.5);
+  base*=.96+.095*crease+.36*(weave.g-.5);
+  // Fine diagonal yarn and damp nap on the officer's wool, fixed in UV space.
+  if(UV2.x>52.5){
+    float thread=(UV.x+UV.y*.68)*3.1;
+    float yarn=sin(thread)*exp(-1.6*fwidth(thread));
+    base*=.96+.115*yarn+.18*(nap.r-.5);
+  }
   float frost=smoothstep(.635,.89,nap.g+.27*(g.r-.5)+.19*(twill-.5))*smoothstep(.41,.86,n.y);
   base=mix(base,vec3(.75,.78,.8),frost*.81);
   shine=.068;
@@ -274,10 +319,30 @@ void fragment(){
  }
  vec3 l=normalize(vec3(-.5,.82,.22));
  float sky=max(0.,dot(n,l));
- vec3 ambient=vec3(.164,.221,.283)*(.83+.31*n.y)+vec3(.143,.17,.184)*sky;
+ vec3 ambient=vec3(.079,.111,.114)*(.78+.36*n.y)+vec3(.082,.109,.106)*sky;
  vec3 light=ambient;
+ vec3 scatter=vec3(0.);
  vec3 spec=vec3(.115,.157,.194)*shine*pow(max(0.,dot(n,normalize(l+v))),power);
- for(int i=0;i<32;i++){
+ // The shop is lit by a regular grid of paired fluorescent tubes. Use
+ // the four adjacent fittings instead of extending the street shadow atlas.
+ bool interior=p.x>13.45 && p.x<24.75 && p.z>27.64 && p.z<48.28 && p.y<3.02;
+ if(interior){
+  vec2 grid=(p.xz-vec2(15.88,29.94))/vec2(3.3,4.);
+  vec2 cell=clamp(floor(grid),vec2(0.),vec2(1.,3.));
+  light=vec3(.185,.222,.185)*(.86+.31*n.y);
+  for(int j=0;j<4;j++){
+   vec2 id=cell+vec2(float(j%2),float(j/2));
+   vec2 lamp=vec2(15.88,29.94)+id*vec2(3.3,4.);
+   vec3 ray=vec3(lamp.x,2.718,lamp.y)-p;
+   ray.z-=clamp(ray.z,-.57,.57);
+   float att=1./(1.+.62*dot(ray,ray));
+   vec3 ld=normalize(ray);
+   vec3 color=mix(vec3(.81,1.,.89),vec3(1.,.87,.66),step(1.5,id.x));
+   float visibility=p.y<.09?body_shadow(p,ray):1.;
+   light+=color*att*(.21+1.48*max(0.,dot(n,ld)))*visibility;
+   spec+=color*att*shine*pow(max(0.,dot(n,normalize(ld+v))),power);
+  }
+ }else for(int i=0;i<32;i++){
   if(i>=count) break;
   vec3 ray=lamps[i].xyz-p;
   float r2=dot(ray,ray);
@@ -294,7 +359,9 @@ void fragment(){
     float beam=(1.-smoothstep(.42,1.14,side))*(1.-smoothstep(.55,1.19,height));
     col*=.045+beam*(1.+.26*reach)*smoothstep(.0,.63,reach);
    }
+   // Pool light beneath the lamps, preserving the vehicle beam cutoff.
    float lum=att*att/(1.+r2*.079);
+   if(energy[i].w>=0.)lum*=.94-.43*smoothstep(.15,.83,r2*lamps[i].w);
    float nl=max(0.,dot(n,ld));
    float visibility=lamp_shadow(i,-ray,nl);
    if(p.y<.09 && (k==2 || k==3))visibility*=body_shadow(p,ray);
@@ -312,7 +379,7 @@ void fragment(){
    spec+=col*att*att*shine*hl*(.3+.7*nl);
   }
  }
- if(k==2 || k==3){
+ if(k==2 || k==3 || k==100){
   vec2 diff=p.xz-walker.xz;
   ao*=1.-.79*exp(-dot(diff,diff)*4.)*step(p.y,.24);
  }
@@ -326,9 +393,27 @@ void fragment(){
    vec3 path=p-torch_origin;
    float len=length(path);
    float alignment=dot(normalize(path),normalize(torch_beam));
-   float cone=smoothstep(.935,.992,alignment)*.49+smoothstep(.981,.998,alignment)*.51;
-   float lum=length(torch_beam)*cone/(.31+len*len);
-   vec3 bulb=vec3(.86,.943,1.)*lum;
+   float cone=smoothstep(.91,.995,alignment)*.17+smoothstep(.974,.992,alignment)*.64+smoothstep(.992,.999,alignment)*.19;
+   // Integrate light in the blowing snow only between the eye and the surface.
+   vec3 axis=normalize(torch_beam);
+   vec3 start=CAMERA_POSITION_WORLD-torch_origin;
+   float span=min(11.,d);
+   float haze=0.;
+   for(int j=0;j<6;j++){
+     vec3 q=start-v*(span*(float(j)+.5)/6.);
+     float along=dot(q,axis);
+     float radius=.07+max(0.,along)*.24;
+     vec3 radial=q-axis*along;
+     float density=1.-smoothstep(.04,1.,dot(radial,radial)/(radius*radius));
+     haze+=smoothstep(.0,.32,along)*density/(1.+along*along*.44);
+   }
+   scatter=vec3(.036,.048,.045)*haze*span/6.*min(3.,length(torch_beam));
+   float strength=length(torch_beam);
+   float search=smoothstep(.5,2.,strength);
+   float narrow=smoothstep(4.6,8.4,strength);
+   cone=mix(cone,cone*.17+.83*smoothstep(.986,.998,alignment),narrow);
+   float lum=strength*cone/mix(.31+len*len,5.6+.053*len*len,search);
+   vec3 bulb=vec3(.94,1.,.91)*lum;
    light+=bulb*(.19+.81*max(0.,dot(n,-normalize(path))));
    spec+=bulb*shine*pow(max(0.,dot(n,normalize(v-normalize(path)))),power);
  }
@@ -339,15 +424,15 @@ void fragment(){
  light+=bounce*(.22+.78*max(0.,dot(n,keydir)));
  spec+=bounce*shine*.38*pow(max(0.,dot(n,normalize(keydir+v))),power);
  vec3 rgb=base*light*ao+spec*ao+base*abs(emission)*(emission<0.?buzz:1.);
- if(k==10)rgb+=base*vec3(.132,.102,.091);
+ if(k==10)rgb+=base*vec3(.073,.057,.043);
  if(k==6 || k==11){
   float rim=pow(1.-clamp(abs(dot(n,v)),0.,1.),2.);
-  rgb+=vec3(.044,.067,.089)*rim*(.7+.3*n.y);
-  rgb+=vec3(.023,.026,.027)*base;
+  rgb+=vec3(.069,.101,.091)*rim*(.7+.3*n.y);
+  rgb+=vec3(.047,.054,.049)*base;
  }
- float fog=1.-exp(-.012*d-.00027*d*d);
- vec3 excess=max(rgb-.68,vec3(0.));
- rgb=min(rgb,vec3(.68))+.43*(1.-exp(-excess*2.33));
- rgb=mix(rgb,fog_tint(-v),fog);
+ float fog=1.-exp(-.018*d-.00048*d*d);
+ vec3 excess=max(rgb-.56,vec3(0.));
+ rgb=min(rgb,vec3(.56))+.33*(1.-exp(-excess*3.03));
+ rgb=mix(rgb,fog_tint(-v),interior?fog*.24:fog)+scatter;
  ALBEDO=rgb;
 }

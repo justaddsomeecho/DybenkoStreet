@@ -17,7 +17,7 @@ func _ready():
  motor.max_distance=31.
  motor.volume_db=-23.
  add_child(motor)
- if DisplayServer.get_name()!="headless":motor.play()
+ if AudioServer.get_driver_name()!="Dummy":motor.play()
  wind.stream=preload("res://art/wind.wav")
  wind.volume_db=-18
  add_child(wind)
@@ -37,15 +37,18 @@ func _ready():
  bell.max_distance=57
  add_child(bell)
 func begin():
- if DisplayServer.get_name()=="headless":return
+ if AudioServer.get_driver_name()=="Dummy":return
  create_tween().tween_property(motor,"volume_db",-10.,.65)
  wind.volume_db=-60.
  wind.play()
  hum.play()
  create_tween().tween_property(wind,"volume_db",-18.,.55)
 func advance(phase,p,t,buzz):
- if DisplayServer.get_name()=="headless":return
- hum.volume_db=-24 if buzz>.5 else -47
+ if AudioServer.get_driver_name()=="Dummy":return
+ var indoors=smoothstep(13.45,16.3,p.x) if p.z>27.6 and p.z<48.3 else 0.
+ if t>.55:wind.volume_db=-18.-16.*indoors
+ motor.volume_db=-10.-13.*indoors
+ hum.volume_db=(-24 if buzz>.5 else -47)-9.*indoors
  var current=floori((phase+.39)/PI)
  if current!=step_index:
   step_index=current

@@ -1,6 +1,6 @@
 # Dybenko Street
 
-Leningrad, winter 1988. Investigator Mikhail receives case 47. The game opens with his 39-second voice memo, staged in real time on the street. At the end you take control of Mikhail beside the stretcher at the apartment entrance. Follow the [cleared pavement](tools/level1/Walkways.jpg) straight out to the street. Across the tracks, the grocery has a wider path to its double doors.
+Leningrad, winter 1988. Investigator Mikhail receives case 47. The game opens with his 39-second voice memo, staged in real time on the street. At the end you take control of Mikhail beside the stretcher at the apartment entrance. Follow the [cleared pavement](tools/level1/Walkways.jpg) straight out to the street. Across the tram tracks, follow the wide cleared path to **ГАСТРОНОМ**. Walk through the open double doors beneath **ВХОД**. The bread racks are on the left, the juice counter on the right, and the deli and dairy cases at the back. Return to the street through **ВЫХОД** by the checkout.
 
 ## Play
 
@@ -13,7 +13,9 @@ The [RAF ambulance](tools/level1/Ambulance.jpg) waits at the curb with the headl
 | Space | Skip to the same position at the entrance |
 | F1 | Switch between Russian and English titles and captions during the opening |
 | Left stick or WASD | Walk relative to the camera. Tilt the stick partway to walk slowly. |
+| Left Shift or LS (left stick click) | Toggle fast walking on or off. Flashlight inspection keeps its slower pace. |
 | Right stick or mouse | Orbit the officer and tilt the camera |
+| Hold right mouse button or left trigger | Raise the flashlight and aim it at the centre of the view |
 | Alt + Enter | Toggle fullscreen |
 | START or Esc | Press twice within 1.5 seconds to quit |
 
@@ -25,6 +27,7 @@ Import [game/project.godot](game/project.godot) in Godot 4.7.2 and run the main 
 - [The opening](game/level1/opening.gd) follows the Russian soundtrack. [The director](game/level1/film.gd) animates the gameplay officer and camera. Both completion and skip run the final pose before enabling movement. The same stretcher, evidence and flashlight remain in the scene.
 - `district.gd` places buildings, tram infrastructure, vehicles and props. Each doorway registers its path with `approach()`. The same rectangles guide snowbanks, kerbs, railings, pavement shading, footprints and footstep sounds. `CLEARING` widens the landing around the stretcher. `batch.gd` assembles meshes for the static sections and moving body parts.
 - `officer.gd` binds the officer mesh to the walking and cinematic pivots. The director applies the folder and flashlight poses before the skeleton updates. `tracks.gd` and `ambience.gd` synchronize boot prints and sound to the walking cycle.
+- `grocery.gd` builds the shop in the street scene from the storefront transform. The local photographs in `gastronom/` informed the layout. To regenerate the sign and package atlas, run `python3 tools/grocery_print.py` from the repository root with Pillow and Noto Sans Condensed Black installed.
 - `winter.gdshader` evaluates street lighting, surface detail, fog, baked shadows and the moving character shadow.
 - `ambulance.gd` builds the parked van from the four local references in `skoraya/`. It defines the positions of the engine, tailpipe and lamps. `tools/idle.py` generates its looping sound and `tools/level1/lettering.py` typesets its markings.
 
@@ -44,6 +47,7 @@ godot --headless --fixed-fps 60 --script ../tools/ment_check.gd
 godot --headless --fixed-fps 60 --script ../tools/grip_check.gd
 godot --headless --fixed-fps 60 --script ../tools/check.gd
 godot --headless --fixed-fps 60 --script ../tools/controller_check.gd
+godot --headless --fixed-fps 60 --script ../tools/grocery_check.gd
 godot --headless --export-release "Windows Desktop" ../Windows/Dybenko.exe
 ```
 

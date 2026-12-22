@@ -1,4 +1,5 @@
 extends RefCounted
+const Grocery=preload("res://grocery.gd")
 const B=preload("res://batch.gd")
 # Plan view of the shovelled entrance, centre X/Z followed by half extents.
 const CLEARING=Vector4(-12.4,39.2,2.18,2.08)
@@ -18,6 +19,7 @@ static func edge(p:Vector3,area:Vector4)->float:
  return maxf(absf(p.x-area.x)-area.z,absf(p.z-area.y)-area.w)
 
 func snow_edge(p:Vector3)->float:
+ if Grocery.inside(p):return -1.
  var d=edge(p,CLEARING)
  for path in paths:d=minf(d,edge(p,path))
  return d
@@ -71,7 +73,12 @@ func ground(banks):
     b.box(Vector3(s*x,-.017,i*5+2.5),Vector3(.129,.039,5.),soot,4)
     b.box(Vector3(s*x,.003,i*5+2.5),Vector3(.063,.008,5.),Color("#868788"),7)
  for s in [-1,1]:
-  w.solid(Vector3(14.55*s,2,0),Vector3(.3,4,126))
+  if s<0:
+   w.solid(Vector3(14.55*s,2,0),Vector3(.3,4,126))
+  else:
+   # Leave the same opening in the street boundary as in the shop front.
+   for ends in [[-63.,Grocery.DOOR_Z-Grocery.HALF],[Grocery.DOOR_Z+Grocery.HALF,63.]]:
+    w.solid(Vector3(14.55,2,(ends[0]+ends[1])*.5),Vector3(.3,4,ends[1]-ends[0]))
   w.solid(Vector3(0,2,s*48.64),Vector3(35,4,.62))
   kerbs(s)
  for bank in banks:drift(bank[0],bank[1])
@@ -172,6 +179,7 @@ func drift(p,r):
     var amount=smoothstep(0.,1.,u)
     normal=(Vector3.UP.lerp(normal/normal.y,amount)-outward*(pos.y+.014)*6.*u*(1.-u)/.69).normalized()
     pos.y=lerpf(-.014,pos.y,amount)
+   if p.x+pos.x>13.65 and p.z+pos.z>27.:pos.y=-.014
    b.vertex(p+pos,normal,snow,Vector2.ZERO,Vector2(3,0),1.-.18*t)
    if ring:
     var j=start+ring*n+i
@@ -214,9 +222,19 @@ func block(cols,floors,shop,bread):
  var width=cols*3.12
  var height=floors*2.94+.56
  var tint=[Color("#bfb8a4"),Color("#a59582"),Color("#969895"),Color("#b5aea1")].pick_random()
- b.box(Vector3(0,height*.5,-6.12),Vector3(width,height,12),tint,1,0,.49)
- solid(Vector3(0,height*.5,-6.),Vector3(width,height,12))
- b.box(Vector3(0,.35,-.06),Vector3(width,.7,.25),metal,1)
+ if shop:
+  # Carry the flats above the sales floor, with two solid wings alongside.
+  b.box(Vector3(0,(height+3.1)*.5,-6.12),Vector3(width,height-3.1,12),tint,1)
+  for ends in [[-width*.5,-12.4],[8.32,width*.5]]:
+   var p=Vector3((ends[0]+ends[1])*.5,1.55,-6.)
+   var size=Vector3(ends[1]-ends[0],3.1,12.)
+   b.box(p,size,tint,1)
+   solid(p,size)
+   b.box(Vector3(p.x,.35,-.06),Vector3(size.x,.7,.25),metal,1)
+ else:
+  b.box(Vector3(0,height*.5,-6.12),Vector3(width,height,12),tint,1,0,.49)
+  solid(Vector3(0,height*.5,-6.),Vector3(width,height,12))
+  b.box(Vector3(0,.35,-.06),Vector3(width,.7,.25),metal,1)
  b.box(Vector3(0,height,-6),Vector3(width+.43,.33,12.48),concrete,1)
  b.box(Vector3(0,height+.2,-6),Vector3(width+.49,.17,12.53),snow,3)
  for i in cols:
@@ -225,6 +243,7 @@ func block(cols,floors,shop,bread):
   for j in floors:
    var y=j*2.94+2.03
    var c=tint*randf_range(.82,1.09)
+   if shop and not j and i==6:continue
    b.quad(Vector3(x,y,-.04),Vector3(1.557,0,0),Vector3(0,1.469,0),c,1,0,.73 if j else .44)
    if not j and (shop or bread) and i in range(2,9):continue
    if not j and i%6==2:
@@ -287,9 +306,17 @@ func entrance(x):
 func storefront(bread):
  var color=Color("#276561") if bread else Color("#7d2320")
  b.push(Vector3(-1.56,0,0))
- b.box(Vector3(0,1.68,.37),Vector3(21.86,3.36,.91),color,4)
- solid(Vector3(0,1.6,.47),Vector3(21.86,3.28,1.))
+ if bread:
+  b.box(Vector3(0,1.68,.37),Vector3(21.86,3.36,.91),color,4)
+  solid(Vector3(0,1.6,.47),Vector3(21.86,3.28,1.))
+ else:
+  Grocery.new().build(w,b.transform,color)
  for i in range(-3,4):
+  if not bread and i==1:
+   approach(b.transform*Vector3(3.1,0,0),1.65)
+   # Consume both poster choices so the rest of the seeded street stays put.
+   for j in 2:randi_range(24,31)
+   continue
   b.box(Vector3(i*3.1,1.66,.86),Vector3(2.96,2.17,.071),black,5)
   for j in range(2):
    b.signboard(Vector3(i*3.1+(j-.5)*1.414,1.67,.907),1.35,2.01,randi_range(24,31),.28 if i in [-2,-1] else .03,Color("#c59860") if i in [-2,-1] else Color("#243239"))
@@ -335,7 +362,7 @@ func streetlights():
   var s=1 if i%2==0 else -1
   var x=s*6.53
   var p=Vector3(x,0,z)
-  var c=amber if i%3==0 else cyan
+  var c=Color("#ffbc62") if i%3!=1 else Color("#96dccd")
   b.rod(p,p+Vector3(0,8.52,0),.165,concrete,.095,12,1)
   b.rod(p,p+Vector3(0,1.39,0),.176,soot,.16,12,4)
   for y in [1.32,1.47,5.91,6.42,7.51,7.68]:

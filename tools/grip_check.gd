@@ -117,7 +117,10 @@ func place(t):
   var motion=clampf((t-40.)*.5,0.,1.)
   var phase=(t-39.)*8.8464
   actor.pose(phase,motion,t)
-  w.film.carry(t-39.,motion,phase,.10*sin((t-39.)*4.))
+  var look=Vector2(.76*sin(3.*t),-.18+.63*sin(5.*t))
+  var point=actor.to_global(Vector3.FORWARD.rotated(Vector3.RIGHT,look.y).rotated(Vector3.UP,look.x)*5.+Vector3.UP*1.45)
+  var raised=smoothstep(40.,40.34,t)-smoothstep(42.,42.44,t)
+  w.film.carry(t-39.,motion,phase,.10*sin((t-39.)*4.),look,raised,point)
  w.update_effects(t)
 
 func pictures(t):

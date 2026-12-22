@@ -110,6 +110,7 @@ static GLuint link_shader(int id) {
     for (int i = 0; i < 7; i++)
         glUniform1i(U(textures[i]), i);
     glUniform1i(U("castmap"), 8);
+    glUniform1i(U("grocery_print"), 9);
     glUniform4fv(U("lamps"), 32, points);
     glUniform4fv(U("energy"), 32, watts);
     glUniform4fv(U("paths"), 12, paths[0]);
@@ -201,12 +202,13 @@ static void init(void) {
     get(watts, sizeof watts);
     get(clearing, sizeof clearing);
     get(paths, sizeof paths);
-    for (int i = 0; i < 4; i++) {
+    const int units[] = {0, 1, 2, 9, 3};
+    for (int i = 0; i < 5; i++) {
         int w = number(), h = number(), c = number();
         size_t bytes = (size_t)w * h * c;
         unsigned char *data = malloc(bytes);
         get(data, bytes);
-        texture(i, w, h, c == 2 ? GL_RG8 : GL_RGBA8, c == 2 ? GL_RG : GL_RGBA, data);
+        texture(units[i], w, h, c == 2 ? GL_RG8 : GL_RGBA8, c == 2 ? GL_RG : GL_RGBA, data);
         free(data);
     }
     FILE *cards = fopen("cards.rgb", "rb");

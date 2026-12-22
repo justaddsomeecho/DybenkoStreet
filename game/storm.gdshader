@@ -12,6 +12,7 @@ void vertex(){
  opacity=(1.-smoothstep(5.,12.,length(p)))*smoothstep(.3,1.8,length(p))*UV2.y;
  // Fade flakes as they approach the sheltered entrance.
  vec3 world=p+CAMERA_POSITION_WORLD;
+ if(world.x>13.35 && world.x<25. && world.z>27.5 && world.z<48.4 && world.y<3.12)opacity=0.;
  vec2 edge=abs(world.xz-clearing.xy)-clearing.zw;
  opacity*=smoothstep(0.,.65,max(max(edge.x,edge.y),world.y-2.55));
  vec3 q=mat3(VIEW_MATRIX)*p;

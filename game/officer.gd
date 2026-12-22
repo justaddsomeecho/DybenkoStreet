@@ -92,7 +92,7 @@ func free_hands(phase,amount,t):
   # Analytic shoulder velocity keeps skips and offline renders deterministic.
   # Rotate around the cuff, compensating the palm origin on every sample.
   var swing=phase+i*PI
-  var velocity=.31*amount*sin(swing)*(4.56*1.94*amount)
+  var velocity=.30*amount*sin(swing-.18)*(4.56*1.94*amount)
   var breath=sin(t*2.7-.38+i*.32)
   var lag=-.036*velocity
   var tilt=Basis.from_euler(Vector3(lag+.019*breath,0.,s*.012*sin(t*1.8+i)))
@@ -135,15 +135,16 @@ func sync_skin():
  for i in joints.size():
   skeleton.set_bone_pose(i,joints[i].transform)
 
-func pose(phase,amount,t):
+func pose(phase,amount,t,travel_dir=Vector3.FORWARD):
  var breath=.003*sin(t*2.7)
  var sway=.019*amount*sin(phase)
  var bob=-.039*amount*(.5+.5*cos(phase*2.))
  trunk.position=Vector3(sway,1.02+breath+bob,0)
- trunk.rotation=Vector3(-.061-.022*amount,.106*amount*cos(phase)+.013*sin(t),-sway*1.52)
+ # Brace the shoulders against the cold. The coat hem trails the hips.
+ trunk.rotation=Vector3(-.061-.092*amount,.129*amount*cos(phase-.22)+.013*sin(t),-sway*1.81)
  head.rotation=Vector3(.023+.021*sin(t*1.7)+.018*amount*sin(phase*2),-.65*trunk.rotation.y+.125*sin(t*.71),sway)
- skirt.position=Vector3(sway*.61,1.02+bob,0)
- skirt.rotation=Vector3(.031+.056*amount,-.11*amount*cos(phase),-.6*sway)
+ skirt.position=Vector3(.014*amount*sin(phase-.43),1.02+bob,.018*amount)
+ skirt.rotation=Vector3(.031+amount*(.077-.019*cos(phase*2.-.5)),-.125*amount*cos(phase-.49),-.6*sway)
  for i in range(2):
   var s=i*2-1
   var a=phase+i*PI
@@ -153,18 +154,25 @@ func pose(phase,amount,t):
   # knee to clear the snow during the swing.
   var fraction=fposmod(a,TAU)/PI
   var travel=1.-2.*fraction if fraction<1. else -cos((fraction-1.)*PI)
+  # Project the stride into the local plane when aiming across the path.
+  # Shorten the crossing step so the boots stay on their own side.
   var reach=.315*travel*amount
+  var lateral=clampf(reach*travel_dir.x,-.075,.075)
+  reach*=-travel_dir.z
   var heel=pow(max(0.,stride),7.)
   var toe=pow(max(0.,-stride),6.)
   var roll=.245*heel-.4*toe-.135*lift
   var rise=.086+.107*lift+.022*heel+.071*toe
   var down=.904+bob-rise
+  var side_angle=atan2(lateral,down)
+  down=sqrt(down*down+lateral*lateral)
   var knee=acos(clampf((reach*reach+down*down-.418*.418-.405*.405)/(2.*.418*.405),-.99,.999))
   var hip=atan2(reach,down)+atan2(.405*sin(knee),.418+.405*cos(knee))
   legs[i][0].position=Vector3(.109*s+sway*.62,.904+bob,0)
-  legs[i][0].rotation.x=hip
+  legs[i][0].basis=Basis(Vector3.BACK,side_angle)*Basis(Vector3.RIGHT,hip)
   legs[i][1].rotation.x=-knee
-  legs[i][2].rotation.x=roll-hip+knee
-  arms[i][0].rotation=Vector3(-.131-stride*.31,.06*s,s*(.064+.029*sin(t*1.8)))
-  arms[i][1].rotation=Vector3(.32+amount*.125-stride*.063,0.,0.)
+  legs[i][2].basis=Basis(Vector3.RIGHT,knee-hip)*Basis(Vector3.BACK,-side_angle)*Basis(Vector3.RIGHT,roll*-travel_dir.z)
+  var swing=amount*cos(a-.18)
+  arms[i][0].rotation=Vector3(-.131-swing*.30,.06*s,s*(.064+.029*sin(t*1.8)+.052*lift))
+  arms[i][1].rotation=Vector3(.32+amount*.19-.098*amount*cos(a-.48),0.,0.)
  free_hands(phase,amount,t)

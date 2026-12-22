@@ -23,11 +23,12 @@ func print_at(p,angle):
  multimesh.set_instance_transform(current,Transform3D(Basis(Vector3.UP,angle),p))
  current=(current+1)%MAX_MARKS
  multimesh.visible_instance_count=min(MAX_MARKS,multimesh.visible_instance_count+1)
-func advance(phase,p,angle):
+func advance(phase,p,angle,direction=Vector3.FORWARD):
  var step=floori((phase+.39)/PI)
  if step==step_index:return
  step_index=step
  var s=1 if step%2 else -1
- var foot=p+Vector3(.113*s,0,-.255).rotated(Vector3.UP,angle)
+ var offset=Vector3(.113*s+clampf(.255*direction.x,-.075,.075),0,.255*direction.z)
+ var foot=p+offset.rotated(Vector3.UP,angle)
  foot.y=.016
  if abs(foot.x)>5.67 and get_parent().district.snow_edge(foot)>.22:print_at(foot,angle-.09*s)

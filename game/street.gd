@@ -3,11 +3,15 @@ const District=preload("res://district.gd")
 const Ambulance=preload("res://ambulance.gd")
 const Batch=preload("res://batch.gd")
 const STICK_DEADZONE=.18
+const WALK_SPEED=1.94
+const FAST_WALK_SPEED=2.70
 const LOOK_RATE=Vector2(2.65,1.85) # Radians per second at full deflection.
 const EXIT_WINDOW_MS=1500
 var pad=-1
 var start_held={}
 var focused=true
+var fast_walk=false
+var ls_held={}
 var district=District.new()
 var winter=ShaderMaterial.new()
 var halo=ShaderMaterial.new()
@@ -39,6 +43,11 @@ var previous_phase=0.
 var previous_speed=0.
 var previous_light_lag=0.
 var light_lag=0.
+var attention=Vector2.ZERO
+var walking_direction=Vector3.FORWARD
+var inspection=0.
+var aim_distance=5.
+var inspect_mouse=false
 var previous_facing=0.
 var facing=0.
 
@@ -50,6 +59,7 @@ func _ready():
  winter.set_shader_parameter("cards",preload("res://level1/cards.png"))
  winter.set_shader_parameter("field",preload("res://art/noise.png"))
  winter.set_shader_parameter("portrait",preload("res://art/ment.png"))
+ winter.set_shader_parameter("grocery_print",preload("res://art/grocery.png"))
  winter.set_shader_parameter("atlas",preload("res://art/print.jpg"))
  halo.shader=preload("res://halo.gdshader")
  contact.shader=preload("res://contact.gdshader")
@@ -174,6 +184,8 @@ func snow():
 func _notification(what):
  if what==NOTIFICATION_WM_CLOSE_REQUEST: shutdown()
  if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+  ls_held.clear()
+  inspect_mouse=false
   focused=false
   start_held.clear()
  if what==NOTIFICATION_APPLICATION_FOCUS_IN and is_inside_tree():
@@ -185,6 +197,7 @@ func pad_connection(device,connected):
   if pad==-1:pad=device
  else:
   start_held.erase(device)
+  ls_held.erase(device)
   if pad==device:pad=-1
 
 func stick(x_axis,y_axis)->Vector2:
@@ -209,14 +222,23 @@ func request_exit(button):
 
 func _input(e):
  if quitting or not focused:return
- if e is InputEventJoypadMotion and e.axis in [JOY_AXIS_LEFT_X,JOY_AXIS_LEFT_Y,JOY_AXIS_RIGHT_X,JOY_AXIS_RIGHT_Y]:
-  if pad<0 or absf(e.axis_value)>STICK_DEADZONE:pad=e.device
+ if e is InputEventJoypadMotion and e.axis in [JOY_AXIS_LEFT_X,JOY_AXIS_LEFT_Y,JOY_AXIS_RIGHT_X,JOY_AXIS_RIGHT_Y,JOY_AXIS_TRIGGER_LEFT]:
+  if absf(e.axis_value)>STICK_DEADZONE:pad=e.device
+ if e is InputEventJoypadButton and e.button_index==JOY_BUTTON_LEFT_STICK:
+  if not e.pressed:
+   ls_held.erase(e.device)
+  elif not ls_held.has(e.device):
+   ls_held[e.device]=true
+   pad=e.device
+   if opening==null:fast_walk=not fast_walk
  if e is InputEventJoypadButton and e.button_index==JOY_BUTTON_START:
   if not e.pressed:
    start_held.erase(e.device)
   elif not start_held.has(e.device):
    start_held[e.device]=true
    request_exit("START")
+ if e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_RIGHT:
+  inspect_mouse=e.pressed and opening==null
  if opening==null and e is InputEventMouseMotion and Input.mouse_mode==Input.MOUSE_MODE_CAPTURED:
   rotate_view(e.screen_relative*Vector2(.0024,.0022))
  if e is InputEventKey and e.pressed and not e.echo:
@@ -226,6 +248,8 @@ func _input(e):
     return
    if e.keycode==KEY_F1:
     opening.english=not opening.english
+  elif e.physical_keycode==KEY_SHIFT and e.location!=KEY_LOCATION_RIGHT:
+   fast_walk=not fast_walk
   if e.keycode==KEY_ESCAPE:request_exit("Esc")
   if e.alt_pressed and e.keycode in [KEY_ENTER,KEY_KP_ENTER]:
    var win=get_window()
@@ -240,19 +264,28 @@ func _physics_process(dt):
  var axis=Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W))).normalized()
  if axis==Vector2.ZERO:axis=stick(JOY_AXIS_LEFT_X,JOY_AXIS_LEFT_Y)
  var dir=Vector3(axis.x,0,axis.y).rotated(Vector3.UP,yaw)
- var horizontal=Vector3(player.velocity.x,0,player.velocity.z).move_toward(dir*1.94,dt*10.)
+ var pace=lerpf(FAST_WALK_SPEED if fast_walk else WALK_SPEED,1.08,smoothstep(0.,1.,inspection))
+ var horizontal=Vector3(player.velocity.x,0,player.velocity.z).move_toward(dir*pace,dt*10.)
  player.velocity=horizontal+Vector3.UP*max(-8.,player.velocity.y-18.*dt)
  player.move_and_slide()
  var actual=player.get_real_velocity()
  speed=lerpf(speed,Vector2(actual.x,actual.z).length(),1.-exp(-dt*13))
- if not dir.is_zero_approx():
+ var trigger=pad>=0 and Input.get_joy_axis(pad,JOY_AXIS_TRIGGER_LEFT)>.35
+ var inspecting=focused and (inspect_mouse or trigger)
+ inspection=move_toward(inspection,1. if inspecting else 0.,dt/(.34 if inspecting else .44))
+ if inspecting:
+  facing=lerp_angle(facing,yaw,1.-exp(-dt*9.))
+ elif not dir.is_zero_approx():
   facing=lerp_angle(facing,atan2(-dir.x,-dir.z),1.-exp(-dt*12.))
  # A turn pulls the light behind the body. Filter the signed rate across
  # the +/-PI seam and let the offset settle even when walking stops.
  var turn_rate=angle_difference(previous_facing,facing)/dt
  light_lag=lerpf(light_lag,clampf(-.022*turn_rate,-.10,.10),1.-exp(-dt/.09))
+ var local_velocity=Vector3(actual.x,0,actual.z).rotated(Vector3.UP,-facing)
+ var stride_dir=local_velocity.normalized() if local_velocity.length()>.05 else Vector3.FORWARD
+ walking_direction=walking_direction.lerp(Vector3.FORWARD.lerp(stride_dir,inspection),1.-exp(-dt*15.))
  phase+=dt*speed*4.56
- tracks.advance(phase,player.position,facing)
+ tracks.advance(phase,player.position,facing,walking_direction)
 func _process(dt):
  if quitting:return
  if Time.get_ticks_msec()-last_escape>=EXIT_WINDOW_MS:exit_prompt.hide()
@@ -269,11 +302,26 @@ func _process(dt):
  var blend=Engine.get_physics_interpolation_fraction()
  officer.position=(previous_position-player.position)*(1.-blend)
  officer.rotation.y=lerp_angle(previous_facing,facing,blend)
- var motion=clampf(lerpf(previous_speed,speed,blend)/1.94,0.,1.)
+ var motion=clampf(lerpf(previous_speed,speed,blend)/WALK_SPEED,0.,1.)
  var stride_phase=lerpf(previous_phase,phase,blend)
- officer.pose(stride_phase,motion,timer+film.DURATION)
+ officer.pose(stride_phase,motion,timer+film.DURATION,walking_direction)
  update_camera(dt)
- film.carry(timer,motion,stride_phase,lerpf(previous_light_lag,light_lag,blend))
+ # Ease back to the walking direction as the camera orbits behind his
+ # field of view. A full orbit must never flip his head or wrist.
+ var bearing=angle_difference(officer.rotation.y,yaw)
+ var follow=1.-smoothstep(.95,2.4,abs(bearing))
+ var look_at_street=Vector2(clampf(bearing,-.82,.82)*follow,clampf(pitch,-.87,.49))
+ attention=attention.lerp(look_at_street,1.-exp(-dt*9.))
+ var raised=smoothstep(0.,1.,inspection)
+ var point=cam.global_position-cam.global_basis.z*9.
+ if raised>0.:
+  # Converge the camera and the off-axis torch at the first street surface.
+  var hit=get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(cam.global_position,point,1))
+  var distance=cam.global_position.distance_to(hit.position) if hit else 9.
+  aim_distance=lerpf(aim_distance,maxf(distance,camera_distance+1.),1.-exp(-dt*14.))
+  point=cam.global_position-cam.global_basis.z*aim_distance
+  raised*=1.-smoothstep(.42,1.25,abs(bearing))
+ film.carry(timer,motion,stride_phase,lerpf(previous_light_lag,light_lag,blend),attention,raised,point)
  var buzz=update_effects(film.DURATION+timer)
  audio.advance(phase,player.position,timer,buzz)
 
@@ -291,9 +339,18 @@ func update_effects(time):
  return power
 func update_camera(dt):
  var p=officer.global_position
- var pivot=p+Vector3(0,1.51-.009*speed*cos(phase*2.),0)
- var basis_cam=Basis.from_euler(Vector3(pitch,yaw,0))
- var offset=basis_cam*Vector3(.54,.13,1.81)
+ # Start wide enough to see the stretcher, then settle behind his shoulder.
+ var settle=smoothstep(1.,2.7,timer)
+ var weight=clampf(lerpf(previous_speed,speed,Engine.get_physics_interpolation_fraction())/WALK_SPEED,0.,1.)
+ var step_phase=lerpf(previous_phase,phase,Engine.get_physics_interpolation_fraction())
+ var raised=smoothstep(0.,1.,inspection)
+ var bob=-.013*weight*cos(step_phase*2.-.72)+.003*sin(timer*2.7)
+ var pivot=p+Vector3(0,1.51-.118*settle+bob,0)
+ var sway=(1.-.7*raised)*.016*weight*sin(step_phase-.46)
+ var basis_cam=Basis.from_euler(Vector3(pitch,yaw,-sway*.29))
+ var offset=basis_cam*Vector3(.54-.11*settle+sway,.13-.067*settle,1.81-.39*settle+.087*weight)
+ offset+=basis_cam*Vector3(-.052,.044,-.19)*raised
+ cam.fov=54.-settle*(5.-2.*weight)-raised*8.
  var target=pivot+offset
  var space=get_world_3d().direct_space_state
  var length=offset.length()
@@ -301,9 +358,12 @@ func update_camera(dt):
   var hit=space.intersect_ray(PhysicsRayQueryParameters3D.create(pivot,target+lateral,1))
   if hit: length=min(length,pivot.distance_to(hit.position)-.16)
  camera_distance=min(max(.16,length),camera_distance+dt*4.)
+ # Widen the view between the grocery shelves before the camera reaches the coat.
+ if District.Grocery.inside(p):
+  cam.fov+=18.*(1.-smoothstep(.48,1.31,camera_distance))
  cam.position=pivot+offset.normalized()*camera_distance
  cam.basis=basis_cam
- officer.visible=camera_distance>.46
+ officer.visible=camera_distance>(.71 if District.Grocery.inside(p) else .46)
 
 func shutdown():
  if quitting:return

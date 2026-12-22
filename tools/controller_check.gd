@@ -18,10 +18,10 @@ func axis(index,value):
  Input.parse_input_event(event)
  Input.flush_buffered_events()
 
-func start_button(pressed):
+func button(index,pressed):
  var event=InputEventJoypadButton.new()
  event.device=DEVICE
- event.button_index=JOY_BUTTON_START
+ event.button_index=index
  event.pressed=pressed
  Input.parse_input_event(event)
  Input.flush_buffered_events()
@@ -39,11 +39,11 @@ func exercise():
  check(w.opening!=null and w.yaw==yaw and w.phase==0.,"Sticks locked during the opening")
  axis(JOY_AXIS_LEFT_Y,0.)
  axis(JOY_AXIS_RIGHT_X,0.)
- start_button(true)
+ button(JOY_BUTTON_START,true)
  check(w.exit_prompt.visible and "START" in w.exit_prompt.text and not w.quitting,"START prompts during opening")
- start_button(true)
+ button(JOY_BUTTON_START,true)
  check(not w.quitting,"Holding START does not confirm")
- start_button(false)
+ button(JOY_BUTTON_START,false)
  w.last_escape=Time.get_ticks_msec()-1600
  await frames(3)
  check(not w.exit_prompt.visible,"Exit prompt expires")
@@ -73,6 +73,22 @@ func exercise():
  await frames(15)
  var delta=w.player.position-origin
  check(delta.x>1.3 and delta.z< -1.3 and absf(delta.length()-1.94)<.04,"Diagonal stick speed capped at walking speed")
+ button(JOY_BUTTON_LEFT_STICK,true)
+ button(JOY_BUTTON_LEFT_STICK,true)
+ button(JOY_BUTTON_LEFT_STICK,false)
+ axis(JOY_AXIS_LEFT_Y,-1.)
+ await frames(30)
+ check(absf(w.player.velocity.length()-2.70)<.01,"LS toggles once and stays fast after release")
+ axis(JOY_AXIS_LEFT_Y,-.59)
+ await frames(20)
+ check(absf(w.player.velocity.length()-1.35)<.02,"Fast walking respects partial stick tilt")
+ button(JOY_BUTTON_LEFT_STICK,true)
+ button(JOY_BUTTON_LEFT_STICK,false)
+ axis(JOY_AXIS_LEFT_Y,-1.)
+ await frames(20)
+ check(absf(w.player.velocity.length()-1.94)<.01,"Second LS tap restores normal walking")
+ axis(JOY_AXIS_LEFT_Y,0.)
+ await frames(15)
  axis(JOY_AXIS_RIGHT_X,1.)
  await frames(30)
  axis(JOY_AXIS_RIGHT_X,0.)
@@ -89,14 +105,39 @@ func exercise():
  axis(JOY_AXIS_LEFT_Y,-1.)
  await frames(60)
  check(w.player.position.x<origin.x-1.69,"Stick movement follows camera yaw")
+ axis(JOY_AXIS_LEFT_Y,0.)
+ w.pitch=-.12
+ axis(JOY_AXIS_TRIGGER_LEFT,1.)
+ await frames(40)
+ check(w.inspection==1. and w.cam.fov<43. and w.film.beam_strength>8.,"Trigger raises and focuses the light")
+ button(JOY_BUTTON_LEFT_STICK,true)
+ var aimed_heading=w.facing
+ axis(JOY_AXIS_LEFT_X,1.)
+ await frames(30)
+ check(w.walking_direction.x>.9 and absf(angle_difference(aimed_heading,w.facing))<.05,"Sidestep keeps the beam on target")
+ check(absf(w.player.velocity.length()-1.08)<.01,"Inspection keeps its careful pace with fast walking selected")
+ button(JOY_BUTTON_LEFT_STICK,false)
  Input.joy_connection_changed.emit(DEVICE,false)
  await frames(15)
+ axis(JOY_AXIS_LEFT_X,0.)
  check(w.player.velocity.length()<.05,"Unplugging stops movement")
+ await frames(20)
+ check(w.inspection==0. and w.cam.fov>48.,"Disconnect releases inspection")
+ var mouse=InputEventMouseButton.new()
+ mouse.button_index=MOUSE_BUTTON_RIGHT
+ mouse.pressed=true
+ w._input(mouse)
+ await frames(30)
+ check(w.inspection==1.,"Right mouse raises the light")
+ mouse.pressed=false
+ w._input(mouse)
+ await frames(35)
+ check(w.inspection==0.,"Right mouse release lowers the light")
  axis(JOY_AXIS_LEFT_Y,0.)
- start_button(true)
+ button(JOY_BUTTON_START,true)
  check(not w.quitting and w.exit_prompt.visible,"Late second press starts a new exit window")
- start_button(false)
- start_button(true)
+ button(JOY_BUTTON_START,false)
+ button(JOY_BUTTON_START,true)
  check(w.quitting,"Two distinct START presses exit")
  if failed:quit(1)
  else:print("All controller checks passed")

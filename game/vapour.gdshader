@@ -30,6 +30,7 @@ void vertex(){
   size=.069+.37*t;
   strength=.14*smoothstep(.0,.1,t)*(1.-smoothstep(.09,1.,t));
  }
+ if(breath>.5 && mouth.x>13.4 && mouth.z>27.6 && mouth.z<48.3)strength=0.;
  vec3 center=(VIEW_MATRIX*vec4(p,1.)).xyz;
  strength*=exp(-length(center)*.039)*smoothstep(.22,.91,length(center));
  center.xy+=(UV-.5)*size;

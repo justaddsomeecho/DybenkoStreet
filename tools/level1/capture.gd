@@ -50,7 +50,7 @@ func capture():
  var clearing=w.winter.get_shader_parameter("clearing")
  for i in 4:file.store_float(clearing[i])
  file.store_buffer(w.winter.get_shader_parameter("paths").to_byte_array())
- for path in ["noise.png","ment.png","print.jpg"]:
+ for path in ["noise.png","ment.png","print.jpg","grocery.png"]:
   var im = Image.new()
   var data = FileAccess.get_file_as_bytes("res://art/"+path)
   if path.ends_with(".jpg"):im.load_jpg_from_buffer(data)

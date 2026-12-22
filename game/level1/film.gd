@@ -120,22 +120,33 @@ func handoff():
  last_trunk=actor.trunk.rotation
  w.winter.set_shader_parameter("key_tint",Vector3.ZERO)
 
-func carry(t,motion,phase=0.,turn_lag=0.):
+func carry(t,motion,phase=0.,turn_lag=0.,attention=Vector2(0.,-.119),raised=0.,point=Vector3.ZERO):
  var blend=smoothstep(0.,.85,t)
+ # Lead with the eyes, then turn the shoulders and lift the light.
+ actor.head.rotation.y=attention.x*.69-actor.trunk.rotation.y*.56+.042*sin(t*1.37)
+ actor.head.rotation.x+=.48*attention.y
+ actor.trunk.rotation.y+=.24*attention.x-.105*raised
+ actor.trunk.rotation.x-=.056*raised
+ actor.arms[1][1].rotation.x+=.26*raised
  actor.head.rotation=last_head.lerp(actor.head.rotation,blend)
  actor.trunk.rotation=last_trunk.lerp(actor.trunk.rotation,blend)
- var local_grip=Vector3(-.25,1.14+.025*sin(t*2.7),-.408+.046*motion)
+ var local_grip=Vector3(-.216-.104*attention.x,1.228+.15*attention.y+.013*sin(t*2.7),-.451+.046*motion)
  # Solve the entire grip from the moving light. Let the beam trail the
  # wrist slightly on each stride without rotating fingers off the handle.
- local_grip+=motion*Vector3(.012*sin(phase-.4),-.009*cos(2.*phase-.6),.012*cos(phase-.4))
+ local_grip+=Vector3(.034,.17,-.053)*raised
+ local_grip+=(1.-.72*raised)*motion*Vector3(.012*sin(phase-.4),-.009*cos(2.*phase-.6),.012*cos(phase-.4))
  local_grip=local_grip.rotated(Vector3.UP,turn_lag*.5)
  var palm=reach(0,actor.to_global(last_grip.lerp(local_grip,blend)),1.)
  # Let the beam settle 120 ms after the arm, keeping the glove rigid on the light.
- var aim=Vector3(.092-.016*motion*sin(phase-.75),-.54-.012*motion*cos(2.*phase-1.1),-1.)
+ var aim=Vector3(.126-.021*motion*sin(phase-.75),-.036-.018*motion*cos(2.*phase-1.1),-1.)
+ aim=aim.rotated(Vector3.RIGHT,attention.y).rotated(Vector3.UP,attention.x*.88)
  var along=last_beam.lerp(aim.rotated(Vector3.UP,turn_lag),smoothstep(0.,.97,t))
- flashlight(palm,palm+actor.global_basis*along)
+ var direction=actor.global_basis*along
+ if raised>0.:
+  direction=direction.lerp((point-palm).normalized(),raised*blend)
+ flashlight(palm,palm+direction)
  props.torch.visible=actor.visible
- beam_strength=lerpf(.425,.82,blend)
+ beam_strength=lerpf(.425,4.6+3.8*raised,blend)
  actor.sync_skin()
 
 func briefing(t):
@@ -187,17 +198,17 @@ func briefing(t):
   var eye=car(Vector3(-.175+.165*u-.186*track,1.405+.11*u+.024*track,2.104+.045*u+.2*track))
   var target=f.position+Vector3(-.087+.08*u,.007,-.048+.036*u)
   lens(eye,target,34.-4.*u+12.*track,6.,f.position)
-  exposure=.89
-  tint*=.48
+  exposure=.78
+  tint*=.34
  else:
   var u=pan(t,8.25,11.75)
   var eye=car(Vector3(-.779+.39*u,1.47+.154*u,1.37+.079*u))
   var face=actor.head.global_position
   var target=face+Vector3(.16-.091*u,-.047+.097*u,-.078)
-  lens(eye,target,34.-8.*u,12.,face+actor.global_basis*Vector3(0,.03,-.103))
+  lens(eye,target,30.-10.*u,15.,face+actor.global_basis*Vector3(0,.03,-.103))
   exposure=1.04
-  key=car(Vector3(-.43,1.76,1.84))
-  tint=Vector3(.48,.424,.347)+Vector3(.356,.138,.016)*pulse
+  key=car(Vector3(-.72,1.72,2.15))
+  tint=Vector3(.66,.421,.217)+Vector3(.63,.105,.032)*pulse
 
 func walk(t):
  # A cut takes us across the tracks. The stride length matches the rig.
@@ -210,11 +221,11 @@ func walk(t):
  actor.pose(1.+distance*PI/.63,1.,t)
  actor.head.rotation.y-=.68*ramp(t,13.66,15.5)
  var p=w.player.position
- var eye=p+Vector3(2.516-.502*u,1.03+.637*u,1.59-.675*u)
+ var eye=p+Vector3(2.516-.502*u,1.03+.637*u+.013*sin(distance*TAU/.63),1.59-.675*u)
  lens(eye,p+Vector3(0,1.019+.378*u,.49),45.-17.*u,9.,p+Vector3(0,1.41,0))
- key=p+Vector3(1.24,2.23,.832)
- tint=Vector3(1.25,1.63,1.99)
- exposure=1.09
+ key=p+Vector3(.81,1.97,.64)
+ tint=Vector3(1.34,2.14,1.83)
+ exposure=1.18
  step(1.+distance*PI/.63)
 
 func step(phase):
@@ -247,6 +258,11 @@ func inspection(t):
  actor.trunk.rotation.x-=.081*damp+.32*lean-.12*nose
  actor.trunk.rotation.y+=.113*damp-.34*mid
  actor.head.rotation=Vector3(-.136-.193*damp+.052*lean+.055*sin(t*1.76)+.301*up+.21*nose,.025*sin(t*2.8)+.072*damp-.146*mid+.48*nose-.225*up,.036*sin(1.61*t)-.096*nose)
+ # Pause on the pocket, recoil from the smell, then check the doorway.
+ var study=ramp(t,22.07,22.42)-ramp(t,24.26,24.91)
+ var glance=ramp(t,32.46,32.95)-ramp(t,33.83,34.69)
+ actor.head.rotation+=Vector3(-.061*study+.069*glance,-.21*glance,.082*study+.048*glance)
+ actor.trunk.rotation.y-=.059*(ramp(t,32.72,33.38)-ramp(t,34.05,35.04))
  var light=ramp(t,17.84,19.41)
  var pt=Vector3(-.289,.247,-.12).lerp(Vector3(-.36,.27,.11),ramp(t,20.98,22.64))
  pt=pt.lerp(Vector3(.148,.173,.06),mid)
@@ -291,7 +307,8 @@ func inspection(t):
   var eye=bed(Vector3(-.886+.269*v,.395+.087*v,.426-.185*v))
   var target=bed(Vector3(-.104,.711+.031*v,1.312))
   lens(eye,target,31.-4.*v,14.,face)
-  tint=Vector3(.504,.60,.81)
+  key=bed(Vector3(-.85,.89,1.24))
+  tint=Vector3(.24,.63,.54)
  elif t<31.75:
   var v=pan(t,28.5,31.75)
   var eye=bed(Vector3(.623-.296*v,.562+.207*v,.694+.032*v))
@@ -303,9 +320,11 @@ func inspection(t):
  elif t<35.5:
   var v=pan(t,31.75,35.5)
   var eye=bed(Vector3(.921-.25*v,.46+.119*v,.52-.17*v))
-  lens(eye,bed(Vector3(.109,.719+.113*v,1.246)),31.-8.*v,13.,face)
-  tint=Vector3(.54,.656,.879)
-  key=bed(Vector3(.417,.947,.651))
+  # Push in as he pauses over the evidence, keeping focus on the eyes.
+  var target=bed(Vector3(.109,.719+.113*v,1.246)).lerp(face,ramp(t,31.75,34.96)*.88)
+  lens(eye,target,30.-14.*v,16.,face)
+  tint=Vector3(.24,.71,.58)
+  key=bed(Vector3(.854,.97,1.22))
  else:
   var v=pan(t,35.5,DURATION)
   var eye=bed(Vector3(-.545-.331*v,.362+.166*v,-.159-.218*v))

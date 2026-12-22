@@ -9,10 +9,15 @@ shot you control him beside the stretcher at the apartment entrance.
 Turn toward the tram tracks or back away from the stretcher to explore
 the street. The sidewalks lead past a newsstand, shelter and phone booth.
 
+Across the tram tracks, follow the cleared path to ГАСТРОНОМ. Walk in
+under ВХОД and leave through ВЫХОД beside the checkout.
+
 Space                  Skip the opening
 F1                     Switch Russian and English captions during the opening
 Left stick or WASD     Walk relative to the camera
+Left Shift or LS       Toggle fast walking on or off
 Right stick or mouse   Look around
+Right mouse or LT      Hold to raise and aim the flashlight
 Alt + Enter            Toggle fullscreen
 START or Esc           Press twice within 1.5 seconds to exit
 

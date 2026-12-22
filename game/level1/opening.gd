@@ -1,0 +1,132 @@
+extends Control
+# The soundtrack is the master clock. The director animates the actual street,
+# including the very same player body and camera used for free movement.
+const ASPECT=1920./888.
+const MIX=preload("res://level1/mix.wav")
+var sound=AudioStreamPlayer.new()
+var clock=0.
+var english=false
+var cues=JSON.parse_string(FileAccess.get_file_as_string("res://level1/cues.json"))
+var cue=-1
+var film
+var lens
+var focus_pass=MeshInstance3D.new()
+var started=false
+var latency=0.
+var has_audio=AudioServer.get_driver_name()!="Dummy"
+var fade=1.
+
+func start(director,post):
+ film=director
+ lens=post
+ mouse_filter=Control.MOUSE_FILTER_IGNORE
+ set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+ sound.stream=MIX
+ sound.volume_db=-1.5
+ add_child(sound)
+ focus_pass.name="Focus pull"
+ focus_pass.mesh=QuadMesh.new()
+ focus_pass.mesh.size=Vector2(2,2)
+ focus_pass.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+ focus_pass.extra_cull_margin=180.
+ focus_pass.material_override=ShaderMaterial.new()
+ focus_pass.material_override.shader=preload("res://level1/focus.gdshader")
+ focus_pass.material_override.render_priority=-127
+ film.w.cam.add_child(focus_pass)
+ film.w.cam.near=.016
+ film.w.cam.far=180.
+ display(0.)
+
+func advance(dt):
+ if not started:
+  started=true
+  if has_audio:
+   latency=AudioServer.get_output_latency()
+   sound.play()
+  return false
+ var t=clock+dt
+ if has_audio and sound.playing:
+  t=maxf(clock,sound.get_playback_position()+AudioServer.get_time_since_last_mix()-latency)
+ if t>=film.DURATION:return true
+ display(t)
+ return false
+
+func display(t):
+ clock=t
+ film.direct(t)
+ var w=film.w
+ var viewport_size=get_viewport_rect().size.max(Vector2.ONE)
+ var ratio=viewport_size.x/maxf(viewport_size.y,1.)
+ # Keep the original framing inside a 2.16:1 aperture on any monitor.
+ w.cam.fov=rad_to_deg(2.*atan(tan(deg_to_rad(w.cam.fov)*.5)*maxf(1.,ASPECT/ratio)))
+ w.winter.set_shader_parameter("key_position",film.key)
+ w.winter.set_shader_parameter("key_tint",film.tint)
+ focus_pass.material_override.set_shader_parameter("focus",film.focus)
+ focus_pass.material_override.set_shader_parameter("iris",film.iris)
+ lens.set_shader_parameter("exposure",film.exposure)
+ fade=1.-smoothstep(0.,.6667,t)+smoothstep(38.1667,38.9167,t)
+ cue=-1
+ for i in cues.size():
+  if t>=cues[i][0] and t<cues[i][1]:
+   cue=i
+   break
+ queue_redraw()
+
+func finish(skipped):
+ sound.stop()
+ focus_pass.hide()
+ focus_pass.queue_free()
+ lens.set_shader_parameter("exposure",1.)
+ film.w.cam.near=.04
+ film.w.cam.far=175.
+ film.w.cam.fov=54.
+ film=null
+ if skipped:
+  hide()
+  queue_free()
+ else:
+  fade=1.
+  queue_redraw()
+  var tween=create_tween()
+  tween.tween_method(reveal,1.,0.,.43)
+  tween.tween_callback(queue_free)
+
+func reveal(value):
+ fade=value
+ queue_redraw()
+
+func line(text,point,px,alpha,bold=false):
+ var font=ThemeDB.fallback_font
+ var ink=Color(.97,.945,.88,alpha)
+ draw_string_outline(font,point,text,HORIZONTAL_ALIGNMENT_LEFT,-1,px,4,Color(0,0,0,.68*alpha))
+ if bold:draw_string_outline(font,point,text,HORIZONTAL_ALIGNMENT_LEFT,-1,px,1,ink)
+ draw_string(font,point,text,HORIZONTAL_ALIGNMENT_LEFT,-1,px,ink)
+
+func _draw():
+ if film!=null and size.x>0. and size.y>0.:
+  var rect=size.min(Vector2(size.y*ASPECT,size.x/ASPECT))
+  var gap=(size-rect)*.5
+  draw_rect(Rect2(Vector2.ZERO,Vector2(size.x,gap.y)),Color.BLACK)
+  draw_rect(Rect2(Vector2(0,size.y-gap.y),Vector2(size.x,gap.y)),Color.BLACK)
+  draw_rect(Rect2(Vector2.ZERO,Vector2(gap.x,size.y)),Color.BLACK)
+  draw_rect(Rect2(Vector2(size.x-gap.x,0),Vector2(gap.x,size.y)),Color.BLACK)
+  var scale_factor=rect.x/1920.
+  draw_set_transform(gap,0,Vector2.ONE*scale_factor)
+  if clock<4.05 or (clock>=8.61 and clock<11.55):
+   var first=clock<4.05
+   var dt=clock-(.78 if first else 8.61)
+   var alpha=1.-smoothstep(-.32,0.,clock-(4.05 if first else 11.55))
+   var pos=Vector2(125,648 if first else 562)
+   var name_text=("LENINGRAD" if english else "ЛЕНИНГРАД") if first else ("MIKHAIL" if english else "МИХАИЛ")
+   var detail=("17 DECEMBER 1988  ·  02:15" if english else "17 ДЕКАБРЯ 1988  ·  02:15") if first else ("INVESTIGATOR" if english else "СЛЕДОВАТЕЛЬ")
+   draw_rect(Rect2(pos,Vector2(74,5)),Color(.77,.49,.27,alpha*smoothstep(0.,.245,dt)))
+   line(name_text,pos+Vector2(-2,68),57,alpha*smoothstep(.08,.4,dt),true)
+   line(detail,pos+Vector2(0,117),27,alpha*smoothstep(.26,.59,dt))
+  if cue>=0:
+   var entry=cues[cue]
+   var text=entry[5 if english else 4]
+   var width=ThemeDB.fallback_font.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,39).x
+   var y=851.+minf(96.,gap.y/scale_factor)
+   line(text,Vector2(960.-width*.5,y),39,smoothstep(0.,.065,clock-entry[0])*smoothstep(0.,.09,entry[1]-clock))
+  draw_set_transform(Vector2.ZERO)
+ if fade>0.:draw_rect(Rect2(Vector2.ZERO,size),Color(0,0,0,fade))

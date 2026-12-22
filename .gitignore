@@ -1,0 +1,7 @@
+/Windows/*.exe
+/Windows/*.pck
+/Dybenko-Windows-*.zip
+/*.mp4
+/*.onnx
+*.blend1
+__pycache__/

@@ -1,5 +1,11 @@
 extends RefCounted
+const Trim=preload("res://vehicle_trim.gd")
+const Interiors=preload("res://interiors.gd")
+const Fixtures=preload("res://fixtures.gd")
+var fittings=Fixtures.new()
+var gutter=preload("res://gutter.gd").new()
 const Grocery=preload("res://grocery.gd")
+var store=Grocery.new()
 const B=preload("res://batch.gd")
 # Plan view of the shovelled entrance, centre X/Z followed by half extents.
 const CLEARING=Vector4(-12.4,39.2,2.18,2.08)
@@ -24,6 +30,33 @@ func snow_edge(p:Vector3)->float:
  for path in paths:d=minf(d,edge(p,path))
  return d
 
+# Only the feet probe this layer. Navigation stays on a level plane to
+# keep the capsule and the camera moving smoothly over ridges and rails.
+const FOOT_SURFACE=8
+const COVERS=[Vector3(-3.16,0,20.56),Vector3(3.84,0,-23.13),Vector3(-3.04,0,-7.2)]
+var probe=PhysicsRayQueryParameters3D.new()
+
+func floor_height(p:Vector3,compress=true)->float:
+ var x=absf(p.x)
+ if p.x>13.30 and p.x<14.34 and absf(p.z-Grocery.DOOR_Z)<1.17:return .037
+ if Grocery.inside(p):return .023
+ if x>4.72:
+  probe.from=Vector3(p.x,1.,p.z)
+  probe.to=Vector3(p.x,-.075,p.z)
+  var hit=w.get_world_3d().direct_space_state.intersect_ray(probe)
+  if hit:
+   var y=maxf(0.,hit.position.y)
+   # Give way in deep powder. A boot still sits on top of the hard kerb.
+   return y-.075*smoothstep(.066,.33,y) if compress else y
+  return .009 if x>=5.64 else 0.
+ if x>2.6:
+  for cover in COVERS:
+   var r=Vector2(cover.x-p.x,cover.z-p.z).length_squared()
+   if r<.413*.413:return .0315 if r<.372*.372 else .013
+ var rail=absf(absf(x-1.6)-.762)
+ if rail<.0645:return .007 if rail<.0315 else .0025
+ return 0.
+
 const snow=Color("#dce3e5")
 const soot=Color("#242528")
 const metal=Color("#404243")
@@ -35,12 +68,19 @@ const cyan=Color("#bfe9ff")
 const black=Color("#11161a")
 var w
 var b
+var glass
+func pane(p,width,height,kind=1):
+ glass.transform=b.transform
+ glass.quad(p,Vector3.RIGHT*width*.5,Vector3.UP*height*.5,Color.WHITE,kind)
 func flush(title):
- b.finish(w,title)
+ var mesh=b.finish(w,title)
+ if mesh:mesh.layers=1<<(Grocery.EXTERIOR-1)
  b=B.new(w.winter)
+ return mesh
 func build(root):
  w=root
  b=B.new(w.winter)
+ glass=B.new(w.glazing)
  # Draw the random bank sizes before the buildings to preserve the district seed.
  var banks=snow_banks()
  blocks()
@@ -57,6 +97,7 @@ func build(root):
  vehicles()
  evidence()
  flush("Street objects")
+ glass.finish(w,"Glazing and frost").layers=1<<(Grocery.EXTERIOR-1)
 func solid(p,size):
  var tr=b.transform
  w.solid(tr*p,size,tr.basis.get_euler().y)
@@ -81,10 +122,32 @@ func ground(banks):
     w.solid(Vector3(14.55,2,(ends[0]+ends[1])*.5),Vector3(.3,4,ends[1]-ends[0]))
   w.solid(Vector3(0,2,s*48.64),Vector3(35,4,.62))
   kerbs(s)
- for bank in banks:drift(bank[0],bank[1])
  for path in paths:
   for end in [-1,1]:shovel_ridge(path,end)
- flush("Rutted snow and rails")
+ gutter.drains(self)
+ var body=StaticBody3D.new()
+ body.name="Snow profile"
+ body.collision_layer=FOOT_SURFACE
+ body.collision_mask=0
+ w.add_child(body)
+ probe.collision_mask=FOOT_SURFACE
+ surface(body,flush("Rutted snow and rails"))
+ # Frustum-cull a street section at a time. Group after all random sizes
+ # have been drawn to keep the building and foliage sequence unchanged.
+ var groups={}
+ for bank in banks:
+  var cell=Vector2i(signi(int(bank[0].x)),floori(bank[0].z/16.))
+  if not groups.has(cell):groups[cell]=[]
+  groups[cell].append(bank)
+ for cell in groups:
+  for bank in groups[cell]:drift(bank[0],bank[1])
+  surface(body,flush("Drifts "+str(cell)))
+
+func surface(body,geometry):
+ var skin=CollisionShape3D.new()
+ skin.shape=geometry.mesh.create_trimesh_shape()
+ skin.shape.backface_collision=true
+ body.add_child(skin)
 
 # A low broken lip of snow pushed to the sides. Taper it away where a
 # path meets the wider landing, the kerb, or another cleared surface.
@@ -151,20 +214,19 @@ func kerbs(side):
    b.pop()
 
 func drift(p,r):
- # Sample only the banks touching the paths more densely. Preserve the
- # random sequence and original vertices everywhere else on the street.
+ # Use smaller cells near a shovelled edge and a continuous crest.
  var nearby=[]
  for area in [CLEARING]+Array(paths):
   if edge(p,area)<maxf(r.x,r.z)*1.3+1.:nearby.append(area)
- var n=32 if nearby else 16
- var rings=12 if nearby else 5
+ var n=32 if nearby else 22
+ var rings=12 if nearby else 7
  var start=b.vertices.size()
  for ring in range(rings+1):
-  var t=float(ring)/rings if nearby else ring*.2
+  var t=float(ring)/rings
   for i in range(n):
    var a=TAU*i/n
    var waviness=1.+.093*sin(a*3.+p.z*1.35)+.086*cos(5.*a+p.x)+.05*cos(a*7.+t*11.)
-   var pos=Vector3(cos(a)*r.x*t*waviness,r.y*(1.-smoothstep(.0,1.,t))*waviness-.014,r.z*sin(a)*t*waviness)
+   var pos=Vector3(cos(a)*r.x*t*waviness,r.y*(1.-smoothstep(.0,1.,t))*lerpf(1.,waviness,smoothstep(.0,.48,t))-.014,r.z*sin(a)*t*waviness)
    var normal=Vector3(cos(a)*r.y/r.x*6.*t*(1.-t),1.,sin(a)*r.y/r.z*6.*t*(1.-t)).normalized()
    if nearby:
     var closest=INF
@@ -255,6 +317,7 @@ func block(cols,floors,shop,bread):
    var frame=ivory*randf_range(.52,.92)
    b.quad(Vector3(x,y,.002),Vector3(thick+.105,0,0),Vector3(0,.91,0),soot)
    b.signboard(Vector3(x,y,.016),thick*2,1.58,randi_range(24,31),randf_range(.42,1.07) if lit else .0,glass)
+   if j<2 and abs(b.transform.origin.z)<56.:pane(Vector3(x,y,.023),thick*2.,1.58)
    for dx in [-thick,thick,-.23]:
     b.box(Vector3(x+dx,y,.041),Vector3(.067,1.74,.083),frame)
    for dy in [-.826,.826]:
@@ -289,14 +352,14 @@ func entrance(x):
  b.box(Vector3(x,1.21,.117),Vector3(1.42,2.39,.116),Color("#284849"),4)
  for dx in [-.37,.37]:
   b.box(Vector3(x+dx,1.73,.19),Vector3(.55,.79,.048),black,5)
-  b.box(Vector3(x+dx,1.02,.21),Vector3(.23,.04,.064),ivory,4)
+  pane(Vector3(x+dx,1.73,.215),.55,.79)
  b.box(Vector3(x,2.73,.77),Vector3(2.97,.2,1.73),concrete,1)
  b.box(Vector3(x,2.85,.77),Vector3(2.99,.1,1.77),snow,3)
  b.box(Vector3(x,.14,.53),Vector3(2.64,.27,1.13),concrete,1)
  b.box(Vector3(x,.074,1.18),Vector3(2.87,.14,.31),concrete,1)
  solid(Vector3(x,1.3,.57),Vector3(2.67,2.6,1.33))
  b.box(Vector3(x,2.51,.3),Vector3(.31,.14,.23),amber,0,.9)
- b.signboard(Vector3(x+1.12,1.97,.08),.53,.39,23)
+ if abs((b.transform*Vector3(x,0,0)).z)<54.:fittings.entrance(b,x)
  var p=b.transform*Vector3(x,2.4,.51)
  # Exclude the end-of-street backdrop, which faces along the tram tracks.
  if abs(p.z)<60:approach(b.transform*Vector3(x,0,0),1.32)
@@ -310,7 +373,7 @@ func storefront(bread):
   b.box(Vector3(0,1.68,.37),Vector3(21.86,3.36,.91),color,4)
   solid(Vector3(0,1.6,.47),Vector3(21.86,3.28,1.))
  else:
-  Grocery.new().build(w,b.transform,color)
+  store.build(w,b.transform,color)
  for i in range(-3,4):
   if not bread and i==1:
    approach(b.transform*Vector3(3.1,0,0),1.65)
@@ -329,8 +392,14 @@ func storefront(bread):
     b.box(Vector3(x,1.43,1.121),Vector3(.72,1.84,.045),black,5)
     b.rod(Vector3(x,1.,1.18),Vector3(x,1.51,1.18),.023,ivory)
    b.signboard(Vector3(3.6,1.67,1.16),.52,.39,10)
-  elif randf()<.68:
-   b.signboard(Vector3(i*3.1+.65,1.46,.985),.81,1.17,randi_range(16,22))
+  else:
+   if randf()<.68:randi_range(16,22) # Keep the district's seeded layout.
+   var poster=[16,10,14,9,0,13,16] if bread else [9,15,10,18,0,14,12]
+   var offset=.65 if i%2 else -.65
+   if i in [-2,-1,0,2]:
+    Fixtures.paper(b,Vector3(i*3.1+offset,1.485,.941),.78,1.115,poster[i+3],.019*sin(i),.105,.016)
+   for dx in [-.737,.737]:pane(Vector3(i*3.1+dx,1.692,.998),1.44,1.961,2)
+ fittings.shopfront(b,bread)
  b.box(Vector3(0,3.1,1.4),Vector3(22.,.27,2.9),concrete,1)
  b.box(Vector3(0,3.27,1.46),Vector3(22.1,.16,2.96),snow,3)
  b.box(Vector3(0,3.81,2.61),Vector3(9.9,.97,.18),soot,4)
@@ -419,7 +488,7 @@ func streetlights():
  flush("Trolley wires and fencing")
 func twig(p,dir,r,depth):
  var q=p+dir
- b.rod(p,q,r,Color("#403837"),r*.62,6 if depth>1 else 4,9)
+ b.rod(p,q,r,Color("#403837"),r*.62,6 if depth>1 else 4,109)
  if abs(dir.normalized().y)<.65 and depth>1:
   b.rod(p+Vector3.UP*r*.85,q+Vector3.UP*r*.6,r*.41,snow,r*.21,4,3)
  if depth<=0:return
@@ -446,7 +515,7 @@ func foliage():
      p.z=path.y+offset*(path.w+1.78)
    var h=randf_range(1.7,2.94)
    var q=p+Vector3(randf_range(-.24,.24),h,.18)
-   b.rod(p,q,.196,Color("#473e37"),.129,10,9)
+   b.rod(p,q,.196,Color("#473e37"),.129,10,109)
    for j in range(5):
     var t=TAU*j*.2
     twig(q-Vector3.UP*randf()*.34,Vector3(cos(t)*1.12,randf_range(1.3,2.83),sin(t)*1.22),.083,3)
@@ -472,19 +541,21 @@ func market():
   var z=randf_range(-43,44)
   if i%2==0:
    x=-x
-  b.push(Vector3(x,.022,z),Vector3(-PI/2,randf_range(0,TAU),0))
+  b.push(Vector3(x,.014 if absf(x)>5.76 else .005,z),Vector3(-PI/2,randf_range(0,TAU),0))
   var paper=randi_range(16,23)
-  if snow_edge(b.transform.origin)>.16:b.signboard(Vector3.ZERO,.172,.24,paper)
+  if snow_edge(b.transform.origin)>.16:gutter.bill(b,paper)
   b.pop()
  flush("Street furniture")
+ gutter.litter(self)
+ flush("Leaf litter and handbills")
 func bench():
  for x in [-.81,.81]:
   b.box(Vector3(x,.245,.0),Vector3(.126,.49,.59),metal,4)
   b.rod(Vector3(x,.41,-.22),Vector3(x,.913,-.326),.04,metal)
  for j in range(4):
-  b.box(Vector3(0,.485,-.204+.135*j),Vector3(2.14,.056,.12),Color("#744f38"),9)
+  b.box(Vector3(0,.485,-.204+.135*j),Vector3(2.14,.056,.12),Color("#744f38"),108)
  for j in range(3):
-  b.box(Vector3(0,.63+j*.123,-.25-.022*j),Vector3(2.14,.104,.061),Color("#744f38"),9)
+  b.box(Vector3(0,.63+j*.123,-.25-.022*j),Vector3(2.14,.104,.061),Color("#744f38"),108)
  b.box(Vector3(0,.94,-.29),Vector3(2.15,.064,.089),snow,3)
  b.oval(Vector3(-.26,.51,-.059),Vector3(.861,.087,.223),snow,3)
  solid(Vector3(0,.46,0),Vector3(2.15,.92,.62))
@@ -517,19 +588,29 @@ func kiosk(p,angle):
    var x=-width*.5+.214+j*.365
    if i==0 and j in [3,4,5]: continue
    for k in range(3):
-    b.signboard(Vector3(x,1.43+.409*k,z+.074),.337,.383,randi_range(16,23),.53 if i==0 else .13)
+    var old=randi_range(16,23)
+    var id=[8,9,22,10,11,12,8,13,18][posmod(j*2+k*5+i,9)]
+    var spot=Vector3(x,1.43+.409*k,z+.074)
+    var emit=.426 if i==0 else .13
+    if (i+j+k)%4==0:b.signboard(spot,.329,.381,old,emit)
+    else:Fixtures.print_at(b,spot,.313,.381,id,emit)
   for k in [1.207,1.646,2.059,2.502]:
    b.box(Vector3(0,k,z+.079),Vector3(width,.022,.03),metal,4)
   for s in [-1,1]:
    b.box(Vector3(s*width*.49,1.88,z+.09),Vector3(.052,1.49,.082),ivory,4)
    b.box(Vector3(s*width*.182,1.88,z+.09),Vector3(.052,1.49,.082),ivory,4)
+  if i:
+   pane(Vector3(0,1.887,z+.114),width-.11,1.31,2)
+  else:
+   for s in [-1,1]:pane(Vector3(s*1.117,1.876,z+.116),.968,1.32,2)
   b.box(Vector3(0,1.103,z+.104),Vector3(width+.1,.071,.26),ivory,4)
   b.box(Vector3(0,1.154,z+.166),Vector3(width,.037,.141),snow,3)
   b.pop()
  b.box(Vector3(0,1.836,1.322),Vector3(1.12,1.29,.061),metal,4)
  for i in range(13):
   b.box(Vector3(0,1.248+i*.094,1.364),Vector3(1.07,.059,.046),concrete,4)
- b.signboard(Vector3(.017,1.86,1.39),.515,.42,23,.49)
+ Fixtures.print_at(b,Vector3(.017,1.86,1.396),.515,.42,21,.25)
+ fittings.newsstand(b)
  b.box(Vector3(0,2.833,1.491),Vector3(3.86,.47,.12),green,4)
  b.signboard(Vector3(0,2.837,1.56),3.78,.417,2,.81)
  b.box(Vector3(0,3.102,1.505),Vector3(3.94,.118,.24),snow,3)
@@ -557,15 +638,14 @@ func phone(p,angle):
   b.signboard(Vector3(0,2.331,.665),1.211,.219,3,1.)
   b.box(Vector3(.57,1.2,.57),Vector3(.096,2.36,.096),red,4)
   if j:
-   b.box(Vector3(0,1.2,.567),Vector3(1.116,2.1,.051),Color("#26383a"),5)
+   pane(Vector3(0,1.474,.567),1.114,1.462,1)
+   for dx in [-.51,.51]:b.box(Vector3(dx,1.477,.567),Vector3(.029,1.47,.051),soot,4)
    for y in [.73,1.77]:b.box(Vector3(0,y,.567),Vector3(1.12,.064,.112),red,4)
    b.box(Vector3(0,.46,.567),Vector3(1.139,.62,.086),red,4)
   b.pop()
  b.box(Vector3(0,1.49,-.41),Vector3(.41,.691,.284),Color("#427369"),4)
  b.rod(Vector3(.021,1.413,-.29),Vector3(.021,1.413,-.237),.114,metal,-1,24,7,0,true)
- for i in 10:
-  var q=Vector3(.021+.087*cos(.59*i),1.413+.087*sin(.59*i),-.235)
-  b.rod(q,q+Vector3(0,0,.014),.018,black,-1,8,7,0,true)
+ fittings.phone(b)
  wire(Vector3(-.2,1.4,-.23),Vector3(-.33,.84,.15),.19,.014)
  b.rod(Vector3(-.33,.84,.15),Vector3(-.26,.526,.15),.034,black)
  for q in [Vector3(-.33,.84,.15),Vector3(-.26,.526,.15)]:b.oval(q,Vector3(.063,.049,.075),soot,7)
@@ -586,7 +666,9 @@ func shelter(p):
  for j in range(23):
   b.box(Vector3(-2.711+j*.245,1.29,-.791),Vector3(.03,2.39,.04),metal)
  for i in range(4):
-  b.signboard(Vector3(-2.12+i*1.35,1.54,-.74),1.03,1.266,19+i,.127)
+  var p0=Vector3(-2.12+i*1.35,1.54,-.74)
+  b.box(p0,Vector3(.97,1.342,.038),metal,4)
+  Fixtures.paper(b,p0+Vector3.BACK*.029,.903,1.277,[11,9,10,13][i],.006*i,.103,.015)
  b.signboard(Vector3(0,2.65,1.411),3.6,.296,1,.61)
  for x in [-1.4,1.4]:
   b.push(Vector3(x,0,-.315))
@@ -601,9 +683,16 @@ func shelter(p):
  b.box(Vector3(0,3.,0),Vector3(1.11,.82,.08),blue,4)
  b.signboard(Vector3(0,3.18,.045),1.052,.357,5,.31)
  b.signboard(Vector3(0,2.803,.045),1.052,.357,4,.37)
+ b.box(Vector3(0,1.62,.084),Vector3(.456,.629,.051),blue,4)
+ Fixtures.print_at(b,Vector3(.0,1.62,.112),.415,.583,7,.096)
+ pane(Vector3(.0,1.62,.119),.41,.577,2)
  b.box(Vector3(0,3.427,0),Vector3(1.14,.07,.117),snow,3)
  b.pop()
 # The vehicles have octagonal horizontal sections, including tapered glass.
+func coachwork(rows,paint,k=136):
+ Interiors.coachwork(b,rows,paint,k)
+
+# Retain the RAF ambulance's original outlines for the fitted decals.
 func shell(rows,paint,k=4):
  var prev=[]
  for row in rows:
@@ -619,10 +708,21 @@ func shell(rows,paint,k=4):
     var u=points[j]-points[i]
     var v=points[i]-prev[i]
     var n=u.cross(v).normalized()
-    var start=b.vertices.size()
-    for a in [prev[i],points[i],points[j],prev[j]]:
-     b.vertex(a,n,paint,Vector2.ZERO,Vector2(k,0))
-    b.face(start,start+1,start+2,start+3)
+    if k==5:
+     var pane_points=[prev[i],points[i],points[j],prev[j]]
+     var coords=[Vector2.DOWN,Vector2.ZERO,Vector2.RIGHT,Vector2.ONE]
+     glass.transform=b.transform
+     var start=glass.vertices.size()
+     for idx in 4:glass.vertex(pane_points[idx],n,Color.WHITE,coords[idx],Vector2(1,0))
+     glass.face(start,start+1,start+2,start+3)
+     b.rod(prev[i],points[i],.023,black,-1,7,4)
+     b.rod(prev[i],prev[j],.014,soot)
+     b.rod(points[i],points[j],.014,soot)
+    else:
+     var start=b.vertices.size()
+     for a in [prev[i],points[i],points[j],prev[j]]:
+      b.vertex(a,n,paint,Vector2.ZERO,Vector2(k,0))
+     b.face(start,start+1,start+2,start+3)
   prev=points
  var start=b.vertices.size()
  for i in 8:b.vertex(prev[i],Vector3.UP,paint,Vector2.ZERO,Vector2(k,0))
@@ -631,11 +731,13 @@ func vehicles():
  tram()
  flush("Трамвай 17")
  car(Vector3(4.21,0,24.2),-.116,Color("#cba054"),true)
-
+ flush("Patrol car")
  car(Vector3(-4.29,0,8.4),.088,Color("#8e3424"))
+ flush("Parked sedan 1")
  car(Vector3(4.48,0,-12.1),PI,Color("#92866e"))
+ flush("Parked sedan 2")
  car(Vector3(-4.33,0,-33.5),-.11,Color("#415669"))
- flush("Parked sedans")
+ flush("Parked sedan 3")
  preload("res://ambulance.gd").new().build(self)
  flush("RAF ambulance")
 func tram():
@@ -652,11 +754,11 @@ func tram():
    b.rod(Vector3(s*.61,.345,z),Vector3(s*.84,.345,z),.34,black,-1,22,4,0,true)
    b.rod(Vector3(s*.83,.345,z),Vector3(s*.87,.345,z),.16,metal,-1,16,4,0,true)
    b.box(Vector3(s*.89,.345,z),Vector3(.08,.174,.26),soot)
- shell([[.47,1.12,6.73,-6.73,.46],[.71,1.22,6.96,-6.96,.39],[1.48,1.26,7.,-7.,.34],[1.63,1.245,7.,-7.,.34]],red)
- shell([[1.59,1.26,7.01,-7.01,.34],[1.74,1.25,7.,-7.,.34]],cream)
- shell([[1.74,1.23,6.99,-6.99,.34],[2.99,1.23,6.99,-6.99,.34]],Color("#1a2829"),5)
- shell([[2.96,1.26,7.,-7.,.34],[3.32,1.24,6.96,-6.96,.36],[3.48,1.08,6.77,-6.77,.41]],cream)
- shell([[3.46,1.11,6.78,-6.78,.41],[3.55,1.04,6.72,-6.72,.44]],snow,3)
+ coachwork([[.47,1.12,6.73,-6.73,.46],[.71,1.22,6.96,-6.96,.39],[1.48,1.26,7.,-7.,.34],[1.63,1.245,7.,-7.,.34]],red)
+ coachwork([[1.59,1.26,7.01,-7.01,.34],[1.74,1.25,7.,-7.,.34]],cream)
+ Interiors.tram(b)
+ coachwork([[2.96,1.26,7.,-7.,.34],[3.32,1.24,6.96,-6.96,.36],[3.48,1.08,6.77,-6.77,.41]],cream)
+ coachwork([[3.46,1.11,6.78,-6.78,.41],[3.55,1.04,6.72,-6.72,.44]],snow,3)
  for s in [-1,1]:
   b.push(Vector3.ZERO,Vector3(0,s*PI/2,0))
   for j in range(-5,6):
@@ -671,16 +773,28 @@ func tram():
     b.box(Vector3(x,.48,1.261),Vector3(1.21,.095,.26),metal,4)
     b.box(Vector3(x,.54,1.31),Vector3(1.16,.038,.16),snow,3)
    else:
-    b.box(Vector3(x,2.365,1.224),Vector3(1.175,1.3,.063),cream,4)
-    b.box(Vector3(x,2.365,1.259),Vector3(1.087,1.22,.026),soot,7)
-    var lit=j in [-4,-3,-2]
-    b.signboard(Vector3(x,2.365,1.275),1.01,1.134,24+posmod(j,8),.16 if lit else .012,Color("#c7b881") if lit else Color("#313d43"))
-    b.box(Vector3(x,2.631,1.29),Vector3(1.03,.026,.026),metal,4)
+    pane(Vector3(x,2.365,1.241),1.08,1.22,2)
+    for dx in [-.558,.558]:
+     b.box(Vector3(x+dx,2.365,1.226),Vector3(.059,1.284,.072),cream,4)
+     b.box(Vector3(x+dx*.945,2.365,1.254),Vector3(.023,1.219,.025),soot)
+    for dy in [-.58,.58]:b.box(Vector3(x,2.365+dy,1.249),Vector3(1.065,.047,.044),soot)
+    b.box(Vector3(x,2.631,1.255),Vector3(1.069,.026,.055),metal,4)
     b.box(Vector3(x,1.751,1.284),Vector3(1.07,.043,.071),snow,3)
+    if j in [-3,2,4] and s>0:
+     b.box(Vector3(x+.25,2.541,1.183),Vector3(.382,.515,.018),soot,4)
+     Fixtures.print_at(b,Vector3(x+.25,2.541,1.195),.367,.49,9 if j<0 else 7,.149)
     for y in [.69,1.48]:b.box(Vector3(x,y,1.242),Vector3(1.176,.041,.046),cream,4)
     if j in [-1,2]:b.signboard(Vector3(x,1.18,1.264),.61,.28,14,.18)
   b.pop()
   b.push(Vector3.ZERO,Vector3(0,PI if s<0 else 0.,0))
+  for side in [-1,1]:
+   pane(Vector3(side*.451,2.354,6.988),.905,1.247,1)
+   b.push(Vector3(1.07*side,2.36,6.829),Vector3(0,side*PI/4,0))
+   pane(Vector3.ZERO,.49,1.256,1)
+   b.pop()
+   b.box(Vector3(side*1.229,2.351,6.569),Vector3(.068,1.27,.232),cream,4)
+   for y in [1.764,2.948]:
+    b.box(Vector3(side*.452,y,7.004),Vector3(.901,.033,.039),soot)
   for dx in [-.91,0.,.91]:
    b.box(Vector3(dx,2.37,7.014),Vector3(.046,1.29,.055),cream,4)
   for dx in [-.46,.46]:
@@ -690,21 +804,22 @@ func tram():
    b.box(Vector3(dx*2.83,2.07,6.99),Vector3(.158,.29,.097),metal,4)
    b.rod(Vector3(dx*1.59,1.25,6.976),Vector3(dx*1.59,1.25,7.059),.085,soot,-1,12,4,0,true)
    b.rod(Vector3(dx*1.59,1.25,7.06),Vector3(dx*1.59,1.25,7.078),.063,amber if s>0 else Color.RED,-1,12,4,.79,true)
-  b.box(Vector3(0,.655,6.946),Vector3(2.05,.159,.24),metal,4)
-  b.box(Vector3(0,.751,6.971),Vector3(2.04,.066,.26),snow,3)
+  Trim.tram_end(b)
+  b.box(Vector3(0,.655,6.946),Vector3(1.896,.159,.24),metal,4)
+  b.box(Vector3(0,.751,6.971),Vector3(1.881,.066,.26),snow,3)
   b.box(Vector3(0,.432,7.015),Vector3(.21,.17,.55),black,4)
   b.box(Vector3(0,.437,7.27),Vector3(.39,.21,.157),metal,4)
   b.box(Vector3(0,3.145,7.017),Vector3(1.638,.38,.094),metal,4)
   b.signboard(Vector3(0,3.145,7.074),1.56,.316,4,1.14)
   b.signboard(Vector3(.576,.973,7.019),.41,.19,14,.34)
   b.rod(Vector3(0,1.21,7.),Vector3(0,1.21,7.12),.211,soot,-1,28,4,0,true)
-  b.rod(Vector3(0,1.21,7.121),Vector3(0,1.21,7.135),.17,pale if s>0 else red,-1,28,7,1.79 if s>0 else .7,true)
+  Trim.headlamp(b,Vector3(0,1.21,7.119),.17,pale if s>0 else red,1.67 if s>0 else .59,44)
   if s>0:
-   var p=b.transform*Vector3(0,1.21,7.16)
-   w.glow(p,pale,6.,2.05)
-   w.lamp(p+Vector3(0,.17,1.02),pale,1.58,8.4)
+   var p=b.transform*Vector3(0,1.21,7.185)
+   w.glow(p,pale,5.63,1.76)
+   w.lamp(p+Vector3(0,.17,1.02),pale,1.58,8.4,false,false,true)
   else:
-   var p=b.transform*Vector3(0,1.21,7.16)
+   var p=b.transform*Vector3(0,1.21,7.185)
    w.glow(p,red,4.,1.58)
    w.lamp(p+Vector3(0,.08,-.51),Color("#ff2010"),1.38,4.35)
   b.pop()
@@ -727,17 +842,13 @@ func car(p,yaw,paint,patrol=false):
   occlusion(Vector3(0,.017,s*1.41),2.91,2.77,.91)
   for z in [1.32,-1.34]:
    var q=Vector3(s*.836,.313,z)
-   b.rod(q-Vector3(.19*s,0,0),q,.311,black,-1,32,0,0,true)
-   b.rod(q,q+Vector3(s*.021,0,0),.179,metal,-1,24,4,0,true)
-   b.rod(q+Vector3(s*.021,0,0),q+Vector3(s*.039,0,0),.137,chrome,-1,24,7,0,true)
-   b.rod(q+Vector3(s*.039,0,0),q+Vector3(s*.048,0,0),.08,soot,-1,16,7,0,true)
-   for i in range(6):
-    var bolt=q+Vector3(s*.037,cos(i*PI/3.)*.115,sin(i*PI/3.)*.115)
-    b.rod(bolt,bolt+Vector3(.01*s,0,0),.011,black,-1,8,7,0,true)
- shell([[.268,.748,2.004,-2.015,.104],[.503,.817,2.112,-2.14,.087],[.788,.825,2.11,-2.12,.071],[.881,.792,2.067,-2.064,.084],[.908,.75,2.,-2.,.09]],paint)
+   Interiors.wheel_well(b,q,s,paint)
+   Trim.tire(b,q,s)
+ coachwork([[.268,.748,2.004,-2.015,.104],[.503,.817,2.112,-2.14,.087],[.788,.825,2.11,-2.12,.071],[.881,.792,2.067,-2.064,.084],[.908,.75,2.,-2.,.09]],paint)
+ Interiors.sedan(b)
  shell([[.886,.766,1.01,-1.522,.082],[1.359,.633,.532,-1.138,.102]],Color("#33454a"),5)
- shell([[1.348,.647,.536,-1.142,.1],[1.402,.629,.517,-1.11,.138],[1.437,.534,.43,-1.03,.168]],paint)
- shell([[1.43,.566,.455,-1.061,.144],[1.47,.509,.421,-1.008,.158]],snow,3)
+ coachwork([[1.348,.647,.536,-1.142,.1],[1.402,.629,.517,-1.11,.138],[1.437,.534,.43,-1.03,.168]],paint)
+ coachwork([[1.43,.566,.455,-1.061,.144],[1.47,.509,.421,-1.008,.158]],snow,3)
  for s in [-1,1]:
   for pair in [[1.008,.533],[-.177,-.177],[-1.504,-1.133]]:
    b.rod(Vector3(s*.75,.898,pair[0]),Vector3(s*.623,1.36,pair[1]),.039,paint,-1,9,4)
@@ -751,24 +862,24 @@ func car(p,yaw,paint,patrol=false):
   if patrol:
    b.box(Vector3(0,.729,.829),Vector3(4.,.218,.014),Color("#163458"),4)
    b.signboard(Vector3(.24,.736,.84),1.09,.164,7,.22)
-  for x in [-1.22,-.187,.831]:
-   b.rod(Vector3(s*x,.366,.799),Vector3(s*x,.881,.814),.006,black)
-  for x in [-.96,-.058]:b.box(Vector3(s*x,.789,.852),Vector3(.141,.032,.031),chrome,7)
   b.pop()
+  Trim.door(b,s,patrol)
   b.push(Vector3.ZERO,Vector3(0,PI if s<0 else 0.,0))
-  b.box(Vector3(0,.399,2.127),Vector3(1.675,.107,.116),chrome,7)
+  Trim.bumper(b)
+  b.box(Vector3(0,.399,2.127),Vector3(1.675,.107,.116),chrome,Trim.CHROME)
   b.box(Vector3(0,.398,2.189),Vector3(1.619,.043,.018),soot)
   b.box(Vector3(0,.515,2.152),Vector3(.543,.147,.045),soot)
   b.signboard(Vector3(0,.518,2.18),.514,.116,8,.096)
   if s>0:
    b.box(Vector3(0,.712,2.109),Vector3(1.514,.236,.039),black)
-   for j in range(7):b.box(Vector3(0,.623+j*.029,2.138),Vector3(.774,.012,.014),chrome,7)
+   Trim.grille(b)
+   for j in range(7):b.box(Vector3(0,.623+j*.029,2.138),Vector3(.774,.012,.014),chrome,Trim.CHROME)
    for dx in [-.664,-.487,.487,.664]:
-    b.rod(Vector3(dx,.711,2.101),Vector3(dx,.711,2.155),.091,chrome,-1,20,7,0,true)
-    b.rod(Vector3(dx,.711,2.156),Vector3(dx,.711,2.161),.077,light if patrol else concrete,-1,20,5,1.2 if patrol else .0,true)
+    b.rod(Vector3(dx,.711,2.101),Vector3(dx,.711,2.148),.093,black,-1,24)
+    Trim.headlamp(b,Vector3(dx,.711,2.148),.077,light if patrol else concrete,1.09 if patrol else 0.)
     if patrol and abs(dx)>.55:
-     w.glow(b.transform*Vector3(dx,.711,2.18),light,3.,1.64)
-   if patrol:w.lamp(b.transform*Vector3(0,.769,3.37),light,.94,5.1)
+     w.glow(b.transform*Vector3(dx,.711,2.18),light,2.79,1.27)
+   if patrol:w.lamp(b.transform*Vector3(0,.769,3.37),light,.94,5.1,false,false,true)
   else:
    for dx in [-.54,.54]:
     b.box(Vector3(dx,.681,2.127),Vector3(.357,.139,.043),Color("#a4130d"),7,.12)
@@ -780,9 +891,9 @@ func car(p,yaw,paint,patrol=false):
  if patrol:
   b.box(Vector3(0,1.506,-.15),Vector3(1.35,.061,.14),metal,7)
   b.rod(Vector3(0,1.532,-.15),Vector3(0,1.608,-.15),.145,black,-1,28,4,0,true)
-  b.oval(Vector3(0,1.654,-.15),Vector3(.118,.133,.118),Color("#ff9419"),7,24,10,1.3)
-  w.glow(b.transform*Vector3(0,1.68,-.15),amber,3.2,1.5)
-  w.lamp(b.transform*Vector3(0,1.93,-.15),amber,.67,3.46)
+  Trim.roof_light(b)
+  w.glow(b.transform*Vector3(0,1.68,-.15),amber,3.8,1.85,true)
+  w.lamp(b.transform*Vector3(0,1.836,-.15),Color("#ff8532"),1.52,7.87,false,false,false,true)
   b.rod(Vector3(-.6,.89,-1.771),Vector3(-.66,2.29,-1.94),.009,soot,.003)
  else:
   for x in [-.34,.27]:
@@ -792,7 +903,7 @@ func car(p,yaw,paint,patrol=false):
  b.pop()
 func evidence():
  # Cast-iron access covers, left luggage, and a trail from the tram stop.
- for p in [Vector3(-3.16,.0,20.56),Vector3(3.84,.0,-23.13),Vector3(-3.04,.0,-7.2)]:
+ for p in COVERS:
   b.push(p)
   b.rod(Vector3.ZERO,Vector3(0,.013,0),.413,black,-1,36,4,0,true)
   b.rod(Vector3(0,.014,0),Vector3(0,.023,0),.372,metal,-1,36,4,0,true)

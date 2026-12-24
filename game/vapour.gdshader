@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded,blend_mix,depth_draw_never,cull_disabled,fog_disabled;
+uniform vec3 level_light=vec3(1.);
 uniform sampler2D field : repeat_enable,filter_linear;
 uniform vec3 mouth;
 uniform vec3 direction;
@@ -41,6 +42,6 @@ void fragment(){
  vec2 uv=UV-.5;
  float n=texture(field,uv*.32+vec2(offset*.064,-offset)).r;
  float a=1.-smoothstep(.07,.49,length(uv)+.22*(n-.5));
- ALBEDO=vec3(.56,.64,.68);
+ ALBEDO=vec3(.56,.64,.68)*level_light;
  ALPHA=a*strength*smoothstep(.05,.79,n);
 }

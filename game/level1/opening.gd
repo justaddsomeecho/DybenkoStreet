@@ -31,6 +31,7 @@ func start(director,post):
  focus_pass.extra_cull_margin=180.
  focus_pass.material_override=ShaderMaterial.new()
  focus_pass.material_override.shader=preload("res://level1/focus.gdshader")
+ focus_pass.material_override.set_shader_parameter("field",preload("res://art/noise.png"))
  focus_pass.material_override.render_priority=-127
  film.w.cam.add_child(focus_pass)
  film.w.cam.near=.016
@@ -63,6 +64,9 @@ func display(t):
  w.winter.set_shader_parameter("key_tint",film.tint)
  focus_pass.material_override.set_shader_parameter("focus",film.focus)
  focus_pass.material_override.set_shader_parameter("iris",film.iris)
+ var blur=Vector2(film.iris,film.iris/maxf(.01,film.focus))
+ w.halo.set_shader_parameter("lens_blur",blur)
+ w.glazing.set_shader_parameter("lens_blur",blur)
  lens.set_shader_parameter("exposure",film.exposure)
  fade=1.-smoothstep(0.,.6667,t)+smoothstep(38.1667,38.9167,t)
  cue=-1
@@ -74,8 +78,12 @@ func display(t):
 
 func finish(skipped):
  sound.stop()
- focus_pass.hide()
- focus_pass.queue_free()
+ # Keep the camera's opaque depth pass during free exploration. Only the
+ # focus pull is specific to the opening, so hand off with a closed iris.
+ focus_pass.material_override.set_shader_parameter("iris",0.)
+ film.w.halo.set_shader_parameter("lens_blur",Vector2.ZERO)
+ film.w.glazing.set_shader_parameter("lens_blur",Vector2.ZERO)
+ focus_pass.name="Surface reflections"
  lens.set_shader_parameter("exposure",1.)
  film.w.cam.near=.04
  film.w.cam.far=175.

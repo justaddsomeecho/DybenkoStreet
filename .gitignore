@@ -3,5 +3,10 @@
 /Dybenko-Windows-*.zip
 /*.mp4
 /*.onnx
-*.blend1
+*.blend
+*.blend[0-9]*
+*.blend@
 __pycache__/
+/.ment-build/
+
+/Versions/

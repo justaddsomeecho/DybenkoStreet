@@ -98,8 +98,7 @@ func oval(p:Vector3,r:Vector3,c:Color,k=0,sides=16,rows=9,e=0.0):
  loft(p,rings,c,k,sides,0,e)
 func shadow(p:Vector3,w:float,d:float,strength=.75):
  quad(p,Vector3(w*.5,0,0),Vector3(0,0,-d*.5),Color.WHITE,8,strength)
-func finish(parent,title="Geometry"):
- if not vertices.size(): return
+func build_mesh():
  var m=ArrayMesh.new()
  var a=[]
  a.resize(Mesh.ARRAY_MAX)
@@ -110,8 +109,11 @@ func finish(parent,title="Geometry"):
  a[Mesh.ARRAY_TEX_UV2]=data
  a[Mesh.ARRAY_INDEX]=indices
  m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,a)
+ return m
+func finish(parent,title="Geometry"):
+ if not vertices.size(): return
  var instance=MeshInstance3D.new()
- instance.mesh=m
+ instance.mesh=build_mesh()
  instance.material_override=material
  instance.name=title
  instance.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

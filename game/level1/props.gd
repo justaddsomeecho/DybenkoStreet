@@ -17,9 +17,14 @@ const INK=Color("#302f2e")
 var b
 var world
 var folder
+var notebook
 var dictaphone
 var stretcher
+var victim
+var cot_contacts
+var street_body
 var exhibit
+var shelf_egg
 var shade
 var torch
 var cover
@@ -35,13 +40,21 @@ func build(w):
  world=w
  rng.seed=471988
  folder=parent("Investigation file")
+ notebook=parent("Case notes")
  dictaphone=parent("Tape recorder")
  stretcher=parent("Orderly")
  exhibit=parent("Specimen")
  cover=parent("Paper shadow")
  b=MeshBatch.new(w.winter)
  paperwork()
- b.finish(folder,"Case 47")
+ # Fit the illustrated file to the A4 pinch in Hold_Document.
+ b.finish(folder,"Case 47").scale=Vector3(.21/.239,.12,.297/.328)
+ # A field notebook supports the file, leaving room under the near edges.
+ b=MeshBatch.new(w.winter)
+ b.box(Vector3(0,.033,0),Vector3(.17,.060,.16),paper,9)
+ for y in [.002,.065]:b.box(Vector3(0,y,0),Vector3(.177,.004,.167),leather,12)
+ b.box(Vector3(-.086,.034,0),Vector3(.007,.062,.166),leather,12)
+ b.finish(notebook,"Bound notes")
  b=MeshBatch.new(w.contact)
  b.shadow(Vector3(0,0,0),.35,.46,.98)
  b.finish(cover,"Folder occlusion")
@@ -51,11 +64,14 @@ func build(w):
  b=MeshBatch.new(w.winter)
  shade=MeshBatch.new(w.contact)
  cot()
+ evidence()
+ b.finish(stretcher,"Canvas cot")
+ b=MeshBatch.new(w.winter)
  clothes()
  shroud()
  pocket()
- b.finish(stretcher,"Canvas cot and victim")
- shade.finish(stretcher,"Soft contacts")
+ victim=b.finish(stretcher,"Victim")
+ cot_contacts=shade.finish(victim,"Soft contacts")
  b=MeshBatch.new(w.winter)
  egg()
  b.finish(exhibit,"Cracked shell")
@@ -63,6 +79,37 @@ func build(w):
  b=MeshBatch.new(w.winter)
  flashlight()
  b.finish(torch,"Reflector and knurled grip")
+
+func stand_victim(feet,facing):
+ # The cot model has its feet along +X and its chest facing +Y.
+ # Anchor the soles at the requested height and keep the egg in the pocket.
+ cot_contacts.hide()
+ exhibit.reparent(victim)
+ street_body=StaticBody3D.new()
+ street_body.name="Orderly on the tracks"
+ street_body.position=feet
+ street_body.rotation.y=atan2(facing.x,facing.z)
+ street_body.collision_mask=0
+ world.add_child(street_body)
+ victim.reparent(street_body,false)
+ victim.transform=Transform3D(Basis(Vector3.DOWN,Vector3.BACK,Vector3.LEFT),
+  Vector3(0,victim.get_aabb().end.x,-.129))
+ victim.show()
+ exhibit.show()
+ # Use the actual silhouette for both flashlight aiming and contact.
+ var shape=CollisionShape3D.new()
+ shape.shape=victim.mesh.create_trimesh_shape()
+ shape.shape.backface_collision=true
+ shape.transform=victim.transform
+ street_body.add_child(shape)
+
+func remove_victim():
+ victim.hide()
+ exhibit.hide()
+ if street_body:
+  # Retain the hidden source meshes referenced by the flashlight depth pass.
+  street_body.hide()
+  street_body.collision_layer=0
 
 func top(p,width,height,tile,emit=.04):
  b.quad(p,Vector3.RIGHT*width*.5,Vector3.FORWARD*height*.5,Color.WHITE,tile,emit)
@@ -266,6 +313,8 @@ func pocket():
    var a=Vector3(-.063+.007*j,-.0003*j,z)
    b.rod(a,a+Vector3(.004,0,0),.00058,paper)
  b.pop()
+
+func evidence():
  flag(Vector3(-.542,.033,.284),1)
  flag(Vector3(.292,.016,.235),2)
  # Enamel ruler along the front edge, in centimetres.
@@ -278,7 +327,15 @@ func shellpoint(a,t):
  var r=.023*sqrt(max(0.,1.-t*t))*(1.-.145*t)
  return Vector3(.033*t,r*cos(a),r*sin(a))
 
+func crack_uv(angle,t):
+ return Vector2(.5+angle/TAU,.5+.5*t)
+
 func egg():
+ # Sample the very same shell at every eighth vertex for the shelf trays.
+ # Store the hairline cracks once instead of instancing thousands of rods.
+ var shelf=MeshBatch.new(world.winter)
+ var cracks=Image.create(256,128,false,Image.FORMAT_L8)
+ var scale=Vector2(cracks.get_size())
  var cream=Color("#caba87")
  var dark=Color("#433e23")
  var split=Color("#676028")
@@ -293,7 +350,13 @@ func egg():
    var fn=sin(p.z*485.+p.x*218.)*.39+cos(p.x*307.-p.y*430.)*.46+sin(p.y*1037.-p.z*513.)*.24
    var age=smoothstep(.05,.88,fn*.59+.65*t+.3*sin(a*3.+t*3.))
    var hue=cream.lerp(Color("#7f773b"),age*.89)
-   b.vertex(p,n,hue,Vector2(float(i)/nx,t),Vector2(0,0),.98-.44*smoothstep(.4,.99,t))
+   var occlusion=.98-.44*smoothstep(.4,.99,t)
+   b.vertex(p,n,hue,Vector2(float(i)/nx,t),Vector2(0,0),occlusion)
+   if i%8==0 and j%8==0:
+    shelf.vertex(p,n,hue,crack_uv(a,t),Vector2(143,0),occlusion)
+    var end=shelf.vertices.size()-1
+    var prev=end-(nx/8+1)
+    if i and j:shelf.face(prev-1,end-1,end,prev)
    var k=b.vertices.size()-1
    if i and j:b.face(k-nx-2,k-1,k,k-nx-1)
  # A network of hairline cracks radiates from a bruised spot.
@@ -302,21 +365,33 @@ func egg():
   var u=-.36
   var v=.27
   var old=shellpoint(v,u)*1.009
+  var from=crack_uv(v,u)*scale
   for j in range(9):
    u=clampf(u+.077*cos(angle)+rng.randf_range(-.048,.048),-.989,.989)
    v+=.121*sin(angle)+rng.randf_range(-.057,.057)
    var p=shellpoint(v,u)*1.012
    b.rod(old,p,.00062-j*.000059,dark,-1,6)
+   var to=crack_uv(v,u)*scale
+   var width=2 if j<5 else 1
+   for step in 12:
+    var pixel=Vector2i(from.lerp(to,step/12.))
+    cracks.fill_rect(Rect2i(pixel,Vector2i.ONE*width),Color.WHITE)
+   from=to
    old=p
  for i in range(97):
   var u=rng.randf_range(-.95,.85)
   var a=rng.randf_range(-1.3,1.92)
   var size=rng.randf_range(.00011,.00075)
   b.oval(shellpoint(a,u),Vector3(size,size,size)*.87,split,0,5,3)
+  cracks.set_pixelv(Vector2i(crack_uv(a,u)*scale),Color.WHITE)
  for i in range(18):
   var a=rng.randf_range(.12,.48)
   var t=rng.randf_range(-.48,-.26)
   b.oval(shellpoint(a,t),Vector3(.002,.0008,.0018),split if i%2 else dark,7,9,5)
+  cracks.fill_rect(Rect2i(Vector2i(crack_uv(a,t)*scale),Vector2i(4,4)),Color.WHITE)
+ cracks.generate_mipmaps()
+ world.winter.set_shader_parameter("shell_cracks",ImageTexture.create_from_image(cracks))
+ shelf_egg=shelf.build_mesh()
  # Seepage and a loose flake of eggshell.
  b.oval(shellpoint(.47,-.412),Vector3(.0028,.0022,.0023),Color("#696421"),7,18)
  b.oval(shellpoint(.63,-.43),Vector3(.0012,.0014,.0011),Color("#978532"),7,16)
@@ -327,17 +402,17 @@ func egg():
 
 func flashlight():
  # Longitudinal axis is local -Z.
- for ring in [[.109,.104,.022,.026],[.104,.094,.026,.026],[.094,-.074,.024,.024],[-.074,-.105,.025,.048],[-.105,-.134,.048,.048]]:
+ for ring in [[.109,.104,.022,.026],[.104,.094,.026,.026],[.094,-.074,.023,.023],[-.074,-.105,.025,.048],[-.105,-.134,.048,.048]]:
   b.rod(Vector3(0,0,ring[0]),Vector3(0,0,ring[1]),ring[2],iron,ring[3],32,7,0,true)
  for j in range(16):
   var z=j*.009-.067
-  b.rod(Vector3(0,0,z),Vector3(0,0,z-.003),.025,rubber,-1,20,7)
+  b.rod(Vector3(0,0,z),Vector3(0,0,z-.003),.0238,rubber,-1,20,7)
  for z in [-.112,-.128,.1]:
   var r=.027 if z>0 else .049
   b.rod(Vector3(0,0,z),Vector3(0,0,z-.004),r,chrome,-1,32,7)
- b.rod(Vector3(0,0,-.134),Vector3(0,0,-.136),.042,Color("#fbefcc"),-1,36,7,1.,true)
- b.oval(Vector3(0,0,-.137),Vector3(.027,.027,.004),Color.WHITE,7,24,8,2.)
- b.box(Vector3(0,.026,-.036),Vector3(.021,.007,.034),rubber,12)
+ b.rod(Vector3(0,0,-.134),Vector3(0,0,-.136),.042,Color("#fbefcc"),-1,36,144,1.,true)
+ b.oval(Vector3(0,0,-.137),Vector3(.027,.027,.004),Color.WHITE,144,24,8,2.)
+ b.box(Vector3(0,.026,-.065),Vector3(.021,.007,.016),rubber,12)
 
 func palm(s):
  # Dorsal and palmar curves taper into four articulated, relaxed fingers.

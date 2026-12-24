@@ -171,7 +171,7 @@ func windows(s):
    var push=.012+.005*layer
    var corners=[flank(s,low,x1,push),flank(s,low,x0,push),flank(s,high,x3,push),flank(s,high,x2,push)]
    if s<0:corners.reverse()
-   pane(corners,.052,c,53 if layer==1 else 4)
+   pane(corners,.052,c,134 if layer==1 else 4)
  b.rod(flank(s,1.225,-1.385,.021),flank(s,1.851,-1.385,.021),.012,CHROME)
  b.rod(flank(s,1.218,1.42,.022),flank(s,1.814,1.42,.022),.013,TRIM)
  emblem(flank(s,1.53,-.913,.026),u,up,.146)
@@ -185,7 +185,7 @@ func windows(s):
 func fittings(s):
  b.rod(Vector3(s*.969,1.19,1.89),Vector3(s*1.102,1.28,1.91),.018,TRIM)
  b.box(Vector3(1.106*s,1.347,1.892),Vector3(.164,.236,.065),RUBBER,4)
- b.box(Vector3(1.106*s,1.347,1.855),Vector3(.143,.21,.012),CHROME,53)
+ b.box(Vector3(1.106*s,1.347,1.855),Vector3(.143,.21,.012),CHROME,134)
  b.rod(Vector3(.919*s,1.71,-2.07),Vector3(.939*s,1.846,-2.231),.018,TRIM)
  b.oval(Vector3(.937*s,1.864,-2.246),Vector3(.088,.09,.081),ENAMEL,7)
  b.rod(Vector3(.937*s,1.864,-2.302),Vector3(.937*s,1.864,-2.322),.066,CHROME,-1,18,7,0,true)
@@ -201,7 +201,7 @@ func nose():
    var y=lerpf(1.183+.014*layer,1.888-.014*layer,t.y)
    var x=t.x*(lerpf(.852,.795,t.y)-.016*layer)
    corners.append(Vector3(x,1.15,2.215)+slope*(y-1.15)+normal*(.006+.004*layer))
-  pane(corners,.089,[CHROME,RUBBER,GLASS][layer],54 if layer==2 else 4)
+  pane(corners,.089,[CHROME,RUBBER,GLASS][layer],135 if layer==2 else 4)
  for x in [-.42,.39]:
   var pivot=Vector3(x-.103,1.154,2.249)
   var joint=Vector3(x+.14,1.158,2.242)+slope*.106
@@ -280,7 +280,7 @@ func rear():
   world.lamp(pos,Color("#ff2410"),.41,2.09)
  var window=hatch+.38*up
  panel(window,right*.653,up*.31,.069,RUBBER)
- panel(window+Vector3.FORWARD*.007,right*.629,up*.286,.053,FROST,53)
+ panel(window+Vector3.FORWARD*.007,right*.629,up*.286,.053,FROST,134)
  emblem(window+Vector3.FORWARD*.02,right,up.normalized(),.148)
  b.box(Vector3(0,.692,-2.397),Vector3(.198,.037,.063),CHROME,7)
  b.box(Vector3(0,.451,-2.387),Vector3(1.44,.012,.015),TRIM)

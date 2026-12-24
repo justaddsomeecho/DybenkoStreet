@@ -1,178 +1,291 @@
 extends Node3D
-# The film's IK and the walking cycle both animate these same local pivots.
-# Bind the lowered-arm rest mesh exported from Ment.blend to their transforms.
-const MODEL=preload("res://art/ment.res")
-var trunk=Node3D.new()
-var head=Node3D.new()
-var skirt=Node3D.new()
+const Gait=preload("res://locomotion.gd")
+const MODEL=preload("res://art/Ment-MP2-v11.glb")
+# glTF faces +Z. Use the same forward (-Z) and up (+Y) for every IK pivot.
+const FACING=Basis(Vector3.LEFT,Vector3.UP,Vector3.FORWARD)
+var model
+var skeleton:Skeleton3D
+var joints=[]
+var axes=[]
+var parents=[]
+var clips={}
+var trunk
+var head
+var hips
 var legs=[]
 var arms=[]
-var skeleton=Skeleton3D.new()
-var body=MeshInstance3D.new()
-var joints=[]
-var bind_pose=Skin.new()
-# Bone order for each glove matches digit() in tools/ment.py.
 var hands=[]
-const WRIST=Vector3(0,.076,0)
-const RELAXED=Vector3(.19,.28,.16)
+var shoes
+var materials={}
+var light_grip
+var file_grips=[]
+var forearm
+var leg_rest=[]
+var rest_offsets=[]
 
-func palm_rest(i):
- return Vector3((1-2*i)*.024,-.345,-.006)
-
-func node(parent,pos,title):
- var pivot=Node3D.new()
- parent.add_child(pivot)
- pivot.name=title
- pivot.position=pos
- return pivot
+func joint(label):
+ return joints[skeleton.find_bone(label)]
 
 func make(mat):
- add_child(trunk)
- trunk.name="Spine"
- trunk.position.y=1.02
- trunk.add_child(head)
- head.position=Vector3(0,.572,-.067)
- head.name="Head"
- add_child(skirt)
- skirt.name="Hem"
- skirt.position.y=1.02
- joints=[trunk,head,skirt]
- for s in [-1,1]:
-  var shoulder=node(trunk,Vector3(.219*s,.451,0),"Shoulder")
-  var elbow=node(shoulder,Vector3(.062*s,-.308,.017),"Elbow")
-  arms.append([shoulder,elbow])
-  var thigh=node(self,Vector3(.109*s,.91,0),"Hip")
-  var knee=node(thigh,Vector3(0,-.418,0),"Knee")
-  var foot=node(knee,Vector3(0,-.405,0),"Boot")
-  legs.append([thigh,knee,foot])
-  joints.append_array([shoulder,elbow,thigh,knee,foot])
+ model=MODEL.instantiate()
+ model.basis=FACING
+ add_child(model)
+ skeleton=model.find_children("*","Skeleton3D")[0]
+ var player=model.get_node("AnimationPlayer")
+ player.active=false
+ for i in skeleton.get_bone_count():
+  var parent=skeleton.get_bone_parent(i)
+  var pivot=Node3D.new()
+  var node=joints[parent] if parent>=0 else self
+  node.add_child(pivot)
+  pivot.name=skeleton.get_bone_name(i)
+  var frame=axes[parent] if parent>=0 else FACING
+  var rest=skeleton.get_bone_rest(i)
+  pivot.position=frame*rest.origin
+  rest_offsets.append(pivot.position)
+  joints.append(pivot)
+  parents.append(frame)
+  axes.append((frame*rest.basis).orthonormalized())
+ hips=joint("root hips")
+ trunk=joint("spine 1")
+ head=joint("head neck upper")
+ for side in ["left","right"]:
+  var leg="leg "+side+" "
+  var arm="arm "+side+" "
+  legs.append([joint(leg+"thigh"),joint(leg+"knee"),joint(leg+"ankle")])
+  leg_rest.append(joint(leg+"thigh").position)
+  arms.append([joint(arm+"shoulder 2"),joint(arm+"elbow")])
+  hands.append([joint(arm+"wrist")])
+  for f in range(1,6):
+   for part in ["a","b","c"]:hands.back().append(joint(arm+"finger "+str(f)+part))
+ for title in player.get_animation_list():
+  var clip=player.get_animation(title)
+  var rotations={}
+  var pos=-1
+  for track in clip.get_track_count():
+   var path=clip.track_get_path(track)
+   if clip.track_get_type(track)==Animation.TYPE_ROTATION_3D:
+    rotations[skeleton.find_bone(path.get_subname(0))]=track
+   elif clip.track_get_type(track)==Animation.TYPE_POSITION_3D and path.get_subname(0)=="root hips":
+    pos=track
+  clips[title]=[clip,rotations,pos]
+ for mesh in model.find_children("*","MeshInstance3D"):
+  # The v11 fitting keys all have weight 1 in the glTF mesh defaults.
+  for shape in mesh.mesh.get_blend_shape_count():mesh.set_blend_shape_value(shape,1.)
+  mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+  if mesh.name.begins_with("24_shoes"):
+   shoes=mesh
+   rigid_boots()
+  if mat:shade(mesh,mat)
+ # Store prop offsets in the authored poses, before applying any direction or IK.
+ sample_clip("Flashlight_Grip",0.,1.)
+ var barrel=Basis(Vector3.RIGHT,deg_to_rad(-4.))
+ var center=to_local(hands[0][0].global_position)+barrel*Vector3(.00943,-.07403,-.112)
+ var inverse=Transform3D(barrel,center).affine_inverse()*global_transform.affine_inverse()
+ light_grip=inverse*hands[0][0].global_transform
+ forearm=inverse*arms[0][1].global_transform
+ sample_clip("Hold_Document",0.,1.)
+ var sheet=Basis(Vector3.RIGHT,deg_to_rad(39.))
  for i in 2:
-  var s=2*i-1
-  var palm=node(arms[i][1],palm_rest(i),"Palm")
-  var knuckle=node(palm,Vector3(0,-.026,0),"Knuckle")
-  var middle=node(knuckle,Vector3(0,-.039,0),"Middle")
-  var tip=node(middle,Vector3(0,-.031,0),"Tip")
-  var thumb=node(palm,Vector3(-s*.010,.022,-.025),"Thumb")
-  var pad=node(thumb,Vector3(0,-.050,0),"Pad")
-  hands.append([palm,knuckle,middle,tip,thumb,pad])
-  joints.append_array(hands[i])
- skeleton.name="OfficerRig"
- add_child(skeleton)
- var names=["Spine","Head","Hem","ShoulderL","ElbowL","HipL","KneeL","BootL",
-            "ShoulderR","ElbowR","HipR","KneeR","BootR",
-            "PalmL","KnuckleL","MiddleL","TipL","ThumbL","PadL",
-            "PalmR","KnuckleR","MiddleR","TipR","ThumbR","PadR"]
- for i in joints.size():
-  var pivot=joints[i]
-  skeleton.add_bone(names[i])
-  skeleton.set_bone_parent(i,joints.find(pivot.get_parent()))
-  skeleton.set_bone_rest(i,pivot.transform)
-  bind_pose.add_bind(i,pivot.global_transform.affine_inverse()*global_transform)
+  var wrist=global_transform.affine_inverse()*hands[i][0].global_transform
+  file_grips.append(Transform3D(sheet.inverse()*wrist.basis,Vector3((2*i-1)*.159,-.02065,.132)))
+ pose(0.,0.,0.)
  sync_skin()
- body.name="Ment"
- body.mesh=MODEL
- body.skin=bind_pose
- body.skeleton=NodePath("..")
- body.material_override=mat
- body.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
- skeleton.add_child(body)
 
-func curl(i,angles):
- for j in 3:
-  hands[i][1+j].rotation.z=(1-2*i)*angles[j]
+func rigid_boots():
+ # A hard sole cannot flex with the calf or toes during a planted step.
+ shoes.skin=shoes.skin.duplicate()
+ for side in ["left","right"]:
+  var name_prefix="leg "+side+" "
+  var ankle=skeleton.find_bone(name_prefix+"ankle")
+  for i in shoes.skin.get_bind_count():
+   if shoes.skin.get_bind_name(i) in [name_prefix+"knee",name_prefix+"toes"]:
+    shoes.skin.set_bind_name(i,name_prefix+"ankle")
+    shoes.skin.set_bind_pose(i,skeleton.get_bone_global_rest(ankle).affine_inverse())
 
-func current_curl(i):
- var h=hands[i]
- return (1-2*i)*Vector3(h[1].rotation.z,h[2].rotation.z,h[3].rotation.z)
+func shade(mesh,mat):
+ var original=mesh.get_active_material(0)
+ if original.transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED:return
+ var tex=original.albedo_texture
+ if not materials.has(tex):
+  var surface=mat.duplicate()
+  surface.set_shader_parameter("officer",true)
+  surface.set_shader_parameter("portrait",tex)
+  var color=original.albedo_color
+  # The source materials tint these albedos with Blender shader nodes.
+  if original.resource_name.contains("Black leather"):color=Color(.19,.245,.29)
+  if original.resource_name.contains("Black shearling"):color=Color(.14,.14,.15)
+  surface.set_shader_parameter("dye",color)
+  materials[tex]=surface
+ mesh.material_override=materials[tex]
 
-func free_hands(phase,amount,t):
+func lighting(mat):
+ for key in ["key_position","key_tint","time","buzz","torch_origin","torch_beam","torch_depth","torch_right","torch_down","torch_projection"]:
+  var value=mat.get_shader_parameter(key)
+  for surface in materials.values():surface.set_shader_parameter(key,value)
+
+# Both film seeks and interpolated game ticks sample the original tracks directly.
+# Phase is measured in strides for locomotion and in seconds for the other clips.
+func sample_clip(title,phase,weight,mask=""):
+ if weight<=0.:return
+ var data=clips[title]
+ var clip:Animation=data[0]
+ var time=fposmod(phase*clip.length if title=="Walk" or title=="Run" else phase,clip.length)
+ if mask=="" and data[2]>=0:
+  var pos=clip.position_track_interpolate(data[2],time)
+  hips.position=hips.position.lerp(FACING*pos,weight)
+ for i in data[1]:
+  var pivot=joints[i]
+  if mask!="" and not str(pivot.name).begins_with(mask):continue
+  var rot=clip.rotation_track_interpolate(data[1][i],time)
+  var local=parents[i]*Basis(rot)*axes[i].transposed()
+  pivot.basis=local.orthonormalized() if weight>=1. else pivot.basis.slerp(local.orthonormalized(),weight)
+
+func expression(gaze,blink,mood):
+ # Preserve the director's gaze, blink and closed-mouth lip press on the MP2 face.
  for i in 2:
-  var s=2*i-1
-  var hand=hands[i]
-  # Analytic shoulder velocity keeps skips and offline renders deterministic.
-  # Rotate around the cuff, compensating the palm origin on every sample.
-  var swing=phase+i*PI
-  var velocity=.30*amount*sin(swing-.18)*(4.56*1.94*amount)
-  var breath=sin(t*2.7-.38+i*.32)
-  var lag=-.036*velocity
-  var tilt=Basis.from_euler(Vector3(lag+.019*breath,0.,s*.012*sin(t*1.8+i)))
-  hand[0].transform=Transform3D(tilt,palm_rest(i)+WRIST-tilt*WRIST)
-  var flex=.019*breath+.042*amount*cos(swing-.63)
-  curl(i,RELAXED+Vector3(.58,.94,.76)*flex)
-  hand[4].rotation=Vector3(.39,0,-s*.34)
-  hand[5].rotation=Vector3(-.43,0,-s*.25)
+  var side="left" if i==0 else "right"
+  var eye=joint("head eyeball "+side)
+  eye.rotation+=Vector3(-gaze.y*1.6,gaze.x*2.,0.)
+  for lid in ["upper","lower"]:
+   var id=skeleton.find_bone("head eyelid "+side+" "+lid)
+   var move=(-.007 if lid=="upper" else .002)*blink
+   joints[id].position=rest_offsets[id]+Vector3.UP*(move-.007*gaze.y)
+  for n in range(1,4):
+   var id=skeleton.find_bone("head eyebrow "+side+" "+str(n))
+   joints[id].position=rest_offsets[id]+Vector3.UP*(mood[i]*.004)
+ var lip=skeleton.find_bone("head lip lower center")
+ joints[lip].position=rest_offsets[lip]+Vector3.UP*(.0017*mood.z)
 
-func oppose(i,first,second,weight=1.):
- # Bend both thumb joints in the palm's coordinate system.
- var hand=hands[i]
- var base=Basis(Quaternion(Vector3.DOWN,first.normalized()))
- var end=Basis(Quaternion(Vector3.DOWN,second.normalized()))
- hand[4].basis=hand[4].basis.slerp(base,weight)
- hand[5].basis=hand[5].basis.slerp(base.inverse()*end,weight)
-
-func grasp_light(frame):
- hands[0][0].global_transform=frame
- curl(0,Vector3(1.222,.590,.638))
- oppose(0,Vector3(.038,.032,.004),Vector3(.033,-.030,.002))
-
-func grasp_file(i,frame,bend,weight):
- var s=2*i-1
- var palm=hands[i][0]
- # Rotate about the solved wrist so that the glove stays inside the sleeve.
- var wrist=palm.to_global(WRIST)
- palm.global_basis=palm.global_basis.orthonormalized().slerp(frame.basis,weight)
- palm.global_position=wrist-palm.global_basis*WRIST
- curl(i,current_curl(i).lerp(Vector3(.17,-.09,-.065),weight))
- var first=Vector3(-s*.040,-.026,.017).lerp(Vector3(-s*.049,-.009,.003),bend)
- var second=Vector3(-s*.013,-.020,.040).lerp(Vector3(s*.0175,-.043,.010),smoothstep(.2,.82,bend))
- # Keep the thumb pad on the cover while the fingertips roll under its edge.
- var pinch=smoothstep(.37,.58,bend)*(1.-smoothstep(.62,.79,bend))
- second+=Vector3(s*.004,0,.003)*pinch
- oppose(i,first,second,weight)
-
-# Copy local transforms after the director has applied the final hand and head IK.
 func sync_skin():
  for i in joints.size():
-  skeleton.set_bone_pose(i,joints[i].transform)
+  var p=joints[i].transform
+  var inv=parents[i].transposed()
+  skeleton.set_bone_pose(i,Transform3D(inv*p.basis*axes[i],inv*p.origin))
 
-func pose(phase,amount,t,travel_dir=Vector3.FORWARD):
- var breath=.003*sin(t*2.7)
- var sway=.019*amount*sin(phase)
- var bob=-.039*amount*(.5+.5*cos(phase*2.))
- trunk.position=Vector3(sway,1.02+breath+bob,0)
- # Brace the shoulders against the cold. The coat hem trails the hips.
- trunk.rotation=Vector3(-.061-.092*amount,.129*amount*cos(phase-.22)+.013*sin(t),-sway*1.81)
- head.rotation=Vector3(.023+.021*sin(t*1.7)+.018*amount*sin(phase*2),-.65*trunk.rotation.y+.125*sin(t*.71),sway)
- skirt.position=Vector3(.014*amount*sin(phase-.43),1.02+bob,.018*amount)
- skirt.rotation=Vector3(.031+amount*(.077-.019*cos(phase*2.-.5)),-.125*amount*cos(phase-.49),-.6*sway)
- for i in range(2):
-  var s=i*2-1
-  var a=phase+i*PI
-  var stride=cos(a)*amount
-  var lift=max(0.,-sin(a))*amount
-  # Track the supporting sole along the ground, then flex the
-  # knee to clear the snow during the swing.
-  var fraction=fposmod(a,TAU)/PI
-  var travel=1.-2.*fraction if fraction<1. else -cos((fraction-1.)*PI)
-  # Project the stride into the local plane when aiming across the path.
-  # Shorten the crossing step so the boots stay on their own side.
-  var reach=.315*travel*amount
-  var lateral=clampf(reach*travel_dir.x,-.075,.075)
-  reach*=-travel_dir.z
-  var heel=pow(max(0.,stride),7.)
-  var toe=pow(max(0.,-stride),6.)
-  var roll=.245*heel-.4*toe-.135*lift
-  var rise=.086+.107*lift+.022*heel+.071*toe
-  var down=.904+bob-rise
-  var side_angle=atan2(lateral,down)
-  down=sqrt(down*down+lateral*lateral)
-  var knee=acos(clampf((reach*reach+down*down-.418*.418-.405*.405)/(2.*.418*.405),-.99,.999))
-  var hip=atan2(reach,down)+atan2(.405*sin(knee),.418+.405*cos(knee))
-  legs[i][0].position=Vector3(.109*s+sway*.62,.904+bob,0)
-  legs[i][0].basis=Basis(Vector3.BACK,side_angle)*Basis(Vector3.RIGHT,hip)
-  legs[i][1].rotation.x=-knee
-  legs[i][2].basis=Basis(Vector3.RIGHT,knee-hip)*Basis(Vector3.BACK,-side_angle)*Basis(Vector3.RIGHT,roll*-travel_dir.z)
-  var swing=amount*cos(a-.18)
-  arms[i][0].rotation=Vector3(-.131-swing*.30,.06*s,s*(.064+.029*sin(t*1.8)+.052*lift))
-  arms[i][1].rotation=Vector3(.32+amount*.19-.098*amount*cos(a-.48),0.,0.)
- free_hands(phase,amount,t)
+# Drive two bones toward a world-space target, retaining the clip's axial twist.
+func solve(first,second,end,goal,pole):
+ var start=first.global_position
+ var delta=goal-start
+ var a=second.global_position.distance_to(start)
+ var b=end.global_position.distance_to(second.global_position)
+ var d=clampf(delta.length(),absf(a-b)+.001,a+b-.0001)
+ var axis=delta.normalized()
+ var along=(a*a-b*b+d*d)/(2.*d)
+ var bend=axis*along+pole.slide(axis).normalized()*sqrt(maxf(0.,a*a-along*along))
+ align_bone(first,second,bend)
+ align_bone(second,end,axis*d-bend)
+
+func align_bone(pivot,end,dir):
+ var from=(end.global_position-pivot.global_position).normalized()
+ pivot.global_basis=(Basis(Quaternion(from,dir.normalized()))*pivot.global_basis).orthonormalized()
+
+func hold_file(t,frame,weight,bend):
+ sample_clip("Hold_Document",t,weight,"spine")
+ trunk.rotation.x-=bend
+ sample_clip("Hold_Document",t,weight,"head")
+ sample_clip("Hold_Document",t,weight,"arm")
+ if weight<=0.:return
+ for i in 2:
+  var wrist=hands[i][0]
+  var target=frame*file_grips[i]
+  # Bring the gloves up outside the edges before sliding the fingers under.
+  var reach=smoothstep(0.,.70,weight)
+  var slide=1.-smoothstep(.72,1.,weight)
+  target.origin+=frame.basis*Vector3((2*i-1)*.10*slide,0.,0.)
+  var orient=wrist.global_basis.orthonormalized().slerp(target.basis,reach)
+  var goal=wrist.global_position.lerp(target.origin,reach)+Vector3.UP*.13*sin(reach*PI)
+  solve(arms[i][0],arms[i][1],wrist,goal,global_basis*Vector3((2*i-1)*.29,-1.,.51))
+  wrist.global_basis=orient
+  # Let the thumb clear the binding on the illustrated file.
+  var finger=hands[i][1]
+  var along=hands[i][3].global_position-finger.global_position
+  finger.global_basis=Basis(along.cross(frame.basis.y).normalized(),.026*weight)*finger.global_basis.orthonormalized()
+
+func hold_light(frame,wall,point,focus):
+ sample_clip("Flashlight_Grip",0.,1.,"arm left")
+ var upper=arms[0][0]
+ var elbow=arms[0][1]
+ var toward=frame*forearm.origin-upper.global_position
+ toward+=global_basis*Vector3(0,-.139,.043)
+ toward=toward.lerp(global_basis*Vector3(.048,-.31,.038),wall)
+ align_bone(upper,elbow,toward)
+ # Move the prop with the reachable elbow. Keep the glove, cuff and barrel
+ # together even on a steep sweep or when the player tucks beside a wall.
+ if focus>0.:
+  # Converge the offset beam on the selected point by rotating the whole
+  # forearm about the elbow, without bending the wrist off the barrel.
+  var ray=point-elbow.global_position
+  var offset=forearm.origin
+  var distance=sqrt(maxf(.001,ray.length_squared()-offset.x*offset.x-offset.y*offset.y))
+  var along=frame.basis*Vector3(-offset.x,-offset.y,-distance)
+  var correction=Quaternion(along.normalized(),ray.normalized())
+  frame.basis=Basis(Quaternion.IDENTITY.slerp(correction,focus))*frame.basis
+ elbow.global_basis=frame.basis*forearm.basis
+ hands[0][0].global_basis=frame.basis*light_grip.basis
+ frame.origin=hands[0][0].global_position-frame.basis*light_grip.origin
+ return frame
+
+func sole_points()->PackedVector3Array:
+ # Endpoints of the contact patch, inset from the edge of each boot.
+ var points=PackedVector3Array()
+ for leg in legs:
+  var frame=leg[2].global_transform
+  points.append(frame*Vector3(0,-Gait.DROP,Gait.HEEL-.035))
+  points.append(frame*Vector3(0,-Gait.DROP,Gait.TOE+.044))
+ return points
+
+func shadow_points()->PackedVector3Array:
+ # Low-frequency volume for the soft light from lamps and fluorescent
+ # fittings. Read the final pose, including the hand and flashlight IK.
+ var points=PackedVector3Array([
+  hips.to_global(Vector3(0,-.335,0)),trunk.global_position,
+  trunk.to_global(Vector3(0,.307,-.004)),head.to_global(Vector3(0,.078,-.027))])
+ for i in 2:
+  var leg=legs[i]
+  var arm=arms[i]
+  points.append(leg[1].global_position)
+  points.append(leg[2].global_position)
+  points.append(arm[0].global_position)
+  points.append(arm[1].global_position)
+  points.append(hands[i][0].global_position)
+ return points
+
+# Scripted walks are sampled out of order by the director. Use the same
+# ankle pivots as free play but reconstruct them directly from distance.
+func film_boot(i,phase,amount,direction):
+ var s=i*2-1
+ var u=fposmod(phase+i*PI,TAU)/PI
+ var swing=u>=1.
+ var t=u-1. if swing else u
+ var travel=1.-2.*t
+ if swing:travel=-1.-2.*t+4.*smoothstep(0.,1.,t)
+ var foot=Vector3(s*.109,0,0)+direction*(.315*travel*amount)
+ var roll=.208*(1.-smoothstep(.0,.27,t))-.39*smoothstep(.66,1.,t)
+ var lift=0.
+ if swing:
+  foot.x+=s*.019*sin(t*PI)*amount
+  roll=lerpf(-.39,-.205,smoothstep(.0,.39,t))+.413*smoothstep(.41,.938,t)
+  lift=.095*pow(sin(PI*t),2.)*amount
+ return Gait.ankle(i,foot,-s*.06,roll*amount, lift)
+
+func pose(phase,amount,t,travel_dir=Vector3.FORWARD,feet=[],turn=0.,brisk=0.,drive=0.):
+ sample_clip("Idle",t,1.)
+ sample_clip("Walk",phase/TAU,amount)
+ sample_clip("Run",phase/TAU,amount*brisk)
+ trunk.position=rest_offsets[skeleton.find_bone("spine 1")]
+ trunk.rotation.y+=.155*turn
+ trunk.rotation.x-=.035*drive
+ for i in 2:
+  var leg=legs[i]
+  leg[0].position=leg_rest[i]
+  var foot=feet[i] if not feet.is_empty() else film_boot(i,phase,amount,travel_dir)
+  var target=global_transform*foot
+  var hip=leg[0].global_position
+  var delta=target.origin-hip
+  var max_length=leg[1].position.length()+leg[2].position.length()-.001
+  if delta.length()>max_length:
+   leg[0].global_position=target.origin-delta.normalized()*max_length
+  var pole=(leg[1].global_position-leg[0].global_position).slide((leg[2].global_position-leg[0].global_position).normalized())
+  solve(leg[0],leg[1],leg[2],target.origin,pole.normalized()+global_basis*Vector3.FORWARD)
+  leg[2].global_basis=target.basis

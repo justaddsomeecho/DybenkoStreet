@@ -1,6 +1,6 @@
 # Dybenko Street
 
-Leningrad, winter 1988. Investigator Mikhail receives case 47. The game opens with his 39-second voice memo, staged in real time on the street. At the end you take control of Mikhail beside the stretcher at the apartment entrance. Follow the [cleared pavement](tools/level1/Walkways.jpg) straight out to the street. Across the tram tracks, follow the wide cleared path to **ГАСТРОНОМ**. Walk through the open double doors beneath **ВХОД**. The bread racks are on the left, the juice counter on the right, and the deli and dairy cases at the back. Return to the street through **ВЫХОД** by the checkout.
+Leningrad, winter 1988. Investigator Mikhail receives case 47. The game opens with his 39-second voice memo, staged in real time on the street. At the end you take control of Mikhail beside the stretcher at the apartment entrance. Follow the [cleared pavement](tools/level1/Walkways.jpg) straight out to the street. Across the tram tracks, follow the wide cleared path to **ГАСТРОНОМ**. Walk through the open double doors beneath **ВХОД**. The bread racks are on the left, the sausage counter is on the right, and the egg shelves stand beside the cheese counter at the back. Return to the street through **ВЫХОД** by the checkout.
 
 ## Play
 
@@ -13,47 +13,35 @@ The [RAF ambulance](tools/level1/Ambulance.jpg) waits at the curb with the headl
 | Space | Skip to the same position at the entrance |
 | F1 | Switch between Russian and English titles and captions during the opening |
 | Left stick or WASD | Walk relative to the camera. Tilt the stick partway to walk slowly. |
-| Left Shift or LS (left stick click) | Toggle fast walking on or off. Flashlight inspection keeps its slower pace. |
+| Left Shift or LS (left stick click) | Toggle running on or off. Flashlight inspection keeps its slower pace. |
 | Right stick or mouse | Orbit the officer and tilt the camera |
 | Hold right mouse button or left trigger | Raise the flashlight and aim it at the centre of the view |
-| Alt + Enter | Toggle fullscreen |
+| Alt + Enter or Alt + keypad Enter | Toggle fullscreen and return to the previous window size or maximized state. |
 | START or Esc | Press twice within 1.5 seconds to quit |
 
 ## Source and build
 
-Import [game/project.godot](game/project.godot) in Godot 4.7.2 and run the main scene. The street is built on startup. Both the [briefing](tools/level1/Ment-briefing.png) and [gameplay](tools/level1/Ment-gameplay.png) use the same skinned officer from [Ment.blend](Ment.blend). The street reference photos and video stay outside the export.
+Import [game/project.godot](game/project.godot) in Godot 4.8 and run the main scene. The street is built on startup. The briefing and gameplay share Mikhail’s [Ment-MP2-v11 model](game/art/Ment-MP2-v11.glb) and 99-bone skeleton. The street reference photos and video stay outside the export.
 
-- `street.gd` manages the camera, movement, collision queries, weather and lights.
+- `street.gd` manages input, weather, lighting and the shoulder camera. The camera sweeps a sphere along its path, shifts up and inward around shelves, then eases back into position.
 - [The opening](game/level1/opening.gd) follows the Russian soundtrack. [The director](game/level1/film.gd) animates the gameplay officer and camera. Both completion and skip run the final pose before enabling movement. The same stretcher, evidence and flashlight remain in the scene.
 - `district.gd` places buildings, tram infrastructure, vehicles and props. Each doorway registers its path with `approach()`. The same rectangles guide snowbanks, kerbs, railings, pavement shading, footprints and footstep sounds. `CLEARING` widens the landing around the stretcher. `batch.gd` assembles meshes for the static sections and moving body parts.
-- `officer.gd` binds the officer mesh to the walking and cinematic pivots. The director applies the folder and flashlight poses before the skeleton updates. `tracks.gd` and `ambience.gd` synchronize boot prints and sound to the walking cycle.
-- `grocery.gd` builds the shop in the street scene from the storefront transform. The local photographs in `gastronom/` informed the layout. To regenerate the sign and package atlas, run `python3 tools/grocery_print.py` from the repository root with Pillow and Noto Sans Condensed Black installed.
-- `winter.gdshader` evaluates street lighting, surface detail, fog, baked shadows and the moving character shadow.
+- [Locomotion](game/locomotion.gd) plants each boot in world coordinates, samples the ground under the sole and rolls from heel to toe. [The officer rig](game/officer.gd) samples the gait clips by stride phase and solves both knees to keep the boots on the ground. `tracks.gd` and `ambience.gd` use the same foot contact for prints, powder, droplets and sound.
+- `fixtures.gd`, `gutter.gd`, `interiors.gd` and `vehicle_trim.gd` add street fittings, drainage, leaf litter, vehicle interiors, lights and wheels. `grocery.gd` and `stock.gd` furnish the shop, including the shelves, scales, checkout and stock. The street and grocery share one doorway. The main and flashlight cameras independently skip sections beyond their view.
+- `winter.gdshader` shades the coat, skin, glazing, metalwork, slush and paving. Street lamps use a baked depth atlas with animated shadows from the character. `torch_shadows.gd` draws a separate 640 × 640 depth view from the hand-held flashlight. The camera pass traces nearby reflections on wet surfaces and shades contact points.
 - `ambulance.gd` builds the parked van from the four local references in `skoraya/`. It defines the positions of the engine, tailpipe and lamps. `tools/idle.py` generates its looping sound and `tools/level1/lettering.py` typesets its markings.
 
-The native mesh and texture are included in `game/art/ment.res` and `game/art/ment.png`. To refresh them after editing the Blender model, run these two commands from the repository root. The exporter evaluates the active facial shape key, fits the T-pose to the game joints, and uses the original collection names, numbered materials and clothing part names to assign weights and surfaces. It writes intermediate arrays to `.ment-build/`.
+[Mikhail’s rig](game/officer.gd) reads the five animations directly from the GLB. The opening blends `Hold_Document` onto the upper body for the case file, then uses `Walk` and `Idle` on the way to the stretcher. `Flashlight_Grip` controls the left hand during inspection and free play. The game blends `Idle`, `Walk` and `Run` by movement speed while preserving the grip and aiming the beam.
 
-```sh
-blender --background Ment.blend --python-exit-code 1 --python tools/ment.py
-godot --headless --path game --script ../tools/ment.gd
-```
+Keep [the import settings](game/art/Ment-MP2-v11.glb.import) beside the model when refreshing it. They set the sample rate to 30 fps and loop all clips except the static flashlight grip. If the rig or props change, check the hand contacts and the two boot profiles in `locomotion.gd` before exporting.
 
 From the project directory, with the matching Godot export templates installed, run
 
 ```sh
 cd game
 godot --headless --import
-godot --headless --fixed-fps 60 --script ../tools/ment_check.gd
-godot --headless --fixed-fps 60 --script ../tools/grip_check.gd
-godot --headless --fixed-fps 60 --script ../tools/check.gd
-godot --headless --fixed-fps 60 --script ../tools/controller_check.gd
-godot --headless --fixed-fps 60 --script ../tools/grocery_check.gd
 godot --headless --export-release "Windows Desktop" ../Windows/Dybenko.exe
 ```
-
-The grip check samples the animated gloves and cuffs at 60 Hz during the folder pickup, flashlight inspection and first five seconds of play. It checks the prop meshes, the car deck and the distance between each gripping hand and its prop. To capture close-ups, set `DYB_SHOTS` to an output directory and run the check without `--headless`.
-
-The movement checks walk the officer from each playable entrance, the newsstand and the tram stop to the road. They also test collision clearance on either side of the centre line and check that boots leave prints only in snow.
 
 All required game assets are included. The MP4s and speech model are only used outside the game. After moving static geometry or lamps, run `sh tools/bake.sh` from the repository root with a C compiler and Godot on PATH. The optional `GODOT` environment variable selects a specific engine binary. This refreshes the compressed light depth atlas. Changes to static geometry should preserve the generation seed unless you rebake.
 

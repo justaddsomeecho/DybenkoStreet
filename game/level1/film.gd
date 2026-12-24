@@ -17,6 +17,9 @@ func car(p):
  return CAR+p.rotated(Vector3.UP,-.116)
 func prepare(world):
  w=world
+ clearance.shape=SphereShape3D.new()
+ clearance.shape.radius=.087
+ clearance.collision_mask=5
  props.build(w)
  props.stretcher.position=BED
  props.stretcher.rotation.y=PI/2
@@ -28,7 +31,9 @@ func prepare(world):
  props.dictaphone.rotation.y=.035
  props.folder.position=car(Vector3(.09,.92,1.78))
  props.folder.rotation.y=-.116
- props.cover.position=car(Vector3(.09,.909,1.78))
+ props.notebook.position=car(Vector3(.09,.909,1.837))
+ props.notebook.rotation.y=-.116
+ props.cover.position=car(Vector3(.09,.909,1.966))
  props.cover.rotation.y=-.116
  var m=ShaderMaterial.new()
  m.shader=preload("res://footprint.gdshader")
@@ -40,6 +45,8 @@ func prepare(world):
   mark.hide()
   markers.append(mark)
 
+var gaze=Vector2.ZERO
+var last_gaze=Vector2.ZERO
 var beam=Vector3.ZERO
 var light_origin=Vector3.ZERO
 var beam_strength=0.
@@ -61,48 +68,12 @@ func lens(eye,point,angle,depth_of_field=0.,subject=null):
  focus=eye.distance_to(subject if subject!=null else point)
  iris=depth_of_field
 
-func reach(i,goal,weight,wrist=false,elbow_hint=Vector3.ZERO):
- # A two-bone solve on the existing sleeve and gauntlet pivots.
- var arm=actor.arms[i]
- var s=2*i-1
- var start=arm[0].global_position
- var target=actor.to_local(goal)-actor.to_local(start)
- var upper=arm[1].position
- var lower=actor.palm_rest(i)
- if wrist:lower+=actor.WRIST
- var d=clampf(target.length(),.073,upper.length()+lower.length()-.001)
- var axis=target.normalized()
- var pole=Vector3(.77*s,-1.,.51)+elbow_hint
- var side=(pole-axis*axis.dot(pole)).normalized()
- var x=(upper.length_squared()-lower.length_squared()+d*d)/(2.*d)
- var elbow=axis*x+side*sqrt(maxf(.0,upper.length_squared()-x*x))
- var a=Basis(Quaternion(upper.normalized(),elbow.normalized()))
- var b=Basis(Quaternion(lower.normalized(),(axis*d-elbow).normalized()))
- # Repeated world/local transforms can accumulate scale during high-FPS playback.
- var old=arm[1].global_basis.orthonormalized()
- arm[0].global_basis=arm[0].global_basis.orthonormalized().slerp((actor.global_basis*a).orthonormalized(),weight)
- arm[1].global_basis=old.slerp((actor.global_basis*b).orthonormalized(),weight)
- return arm[1].to_global(lower)
-
-func flashlight(palm,target):
- props.torch.position=palm
- props.torch.look_at(target,actor.global_basis.x.cross(target-palm))
+func flashlight(palm,target,wall,point,focus):
+ beam=(target-palm).normalized()
+ var frame=Transform3D(Basis.looking_at(beam,actor.global_basis.x.cross(beam)),palm)
+ props.torch.global_transform=actor.hold_light(frame,wall,point,focus)
  beam=-props.torch.global_basis.z
- # Roll the grip toward the elbow without changing the beam direction.
- # Bias outward so the roll stays stable when the forearm follows the beam.
- var to_elbow=props.torch.to_local(actor.arms[0][1].global_position)
- var direction=Vector2(to_elbow.x-.125,to_elbow.y-.035)
- var roll=direction.angle()-Vector2(-.0475,.076).angle()
- props.torch.rotate_object_local(Vector3.BACK,roll)
- var frame=props.torch.global_transform.translated_local(Vector3(-.0475,0,.034))
- var wrist=frame*Vector3(0,.094,.035)
- var hint=actor.global_basis.inverse()*frame.basis.y
- # During the downward swing the wrist can exceed full arm extension.
- # Keep the light attached to the reachable pose.
- var correction=reach(0,wrist,1.,true,hint*1.6)-wrist
- props.torch.global_position+=correction
  light_origin=props.torch.to_global(Vector3(0,0,-.145))
- actor.grasp_light(frame.translated(correction))
 
 # Match the last inspection pose even when the introduction is skipped.
 # Keep the flashlight in the same hand as control passes to the player.
@@ -111,42 +82,100 @@ var last_grip
 var last_beam
 var last_head
 var last_trunk
+var tucked=0.
+var brush=0.
+var clearance=PhysicsShapeQueryParameters3D.new()
 func handoff():
  direct(DURATION)
  # Reuse the pre-IK target. The torch already includes the reach correction.
  last_grip=actor.to_local(inspection_goal)
  last_beam=actor.global_basis.inverse()*beam
+ last_gaze=gaze
  last_head=actor.head.rotation
  last_trunk=actor.trunk.rotation
  w.winter.set_shader_parameter("key_tint",Vector3.ZERO)
 
-func carry(t,motion,phase=0.,turn_lag=0.,attention=Vector2(0.,-.119),raised=0.,point=Vector3.ZERO):
+func extension_limit(end):
+ # Probe the entire line from the chest out to the glove or lamp, with
+ # enough lead to tuck the elbow before the reflector reaches a surface.
+ var origin=actor.global_position
+ origin.y=end.y
+ var delta=end-origin
+ clearance.transform=Transform3D(Basis.IDENTITY,origin)
+ clearance.motion=delta+delta.normalized()*.183
+ var space=w.get_world_3d().direct_space_state
+ var allowed=space.cast_motion(clearance)[0]
+ return clampf((1.-allowed)*1.54,0.,1.)
+
+func shoulder_room():
+ # Check the wall to the left even when the light points along it. Tuck
+ # the elbow and lean away without changing the walking or aiming direction.
+ clearance.transform=Transform3D(Basis.IDENTITY,actor.to_global(Vector3(0,1.26,0)))
+ clearance.motion=actor.global_basis*Vector3(-.632,0,-.117)
+ var allowed=w.get_world_3d().direct_space_state.cast_motion(clearance)[0]
+ return 1.-smoothstep(.413,1.,allowed)
+
+func carry(t,motion,phase=0.,turn_lag=0.,attention=Vector2(0.,-.119),raised=0.,point=Vector3.ZERO,brisk=0.,drive=0.,dt=0.):
  var blend=smoothstep(0.,.85,t)
- # Lead with the eyes, then turn the shoulders and lift the light.
- actor.head.rotation.y=attention.x*.69-actor.trunk.rotation.y*.56+.042*sin(t*1.37)
- actor.head.rotation.x+=.48*attention.y
- actor.trunk.rotation.y+=.24*attention.x-.105*raised
+ # A short glance starts on a blink. The head leads the torso into a
+ # turn while the lamp trails it. Keep a focused gaze during inspection.
+ var cycle=fposmod(t+DURATION,31.7)
+ var scan=(ramp(cycle,5.48,5.89)-ramp(cycle,6.53,7.44))*.189
+ scan-=(ramp(cycle,14.61,15.03)-ramp(cycle,16.02,16.66))*.23
+ scan+=(ramp(cycle,22.64,23.13)-ramp(cycle,24.3,25.19))*.167
+ var relaxed=1.-raised
+ var glance=scan*relaxed*(1.-motion)
+ var watch=Vector2(-.049*attention.x+.41*turn_lag-.14*glance,-.168*attention.y)
+ watch+=Vector2(.009,-.017)*(ramp(cycle,7.51,7.59)-ramp(cycle,7.93,8.06))*relaxed
+ gaze=last_gaze.lerp(watch,blend)
+ actor.head.rotation.y=attention.x*.69-actor.trunk.rotation.y*.56+glance-1.21*turn_lag+.034*sin(t*1.37)
+ actor.head.rotation.x+=.48*attention.y+.021*drive-.12*absf(glance)
+ actor.trunk.rotation.y+=.24*attention.x-.105*raised+.21*glance
  actor.trunk.rotation.x-=.056*raised
  actor.arms[1][1].rotation.x+=.26*raised
  actor.head.rotation=last_head.lerp(actor.head.rotation,blend)
  actor.trunk.rotation=last_trunk.lerp(actor.trunk.rotation,blend)
- var local_grip=Vector3(-.216-.104*attention.x,1.228+.15*attention.y+.013*sin(t*2.7),-.451+.046*motion)
- # Solve the entire grip from the moving light. Let the beam trail the
- # wrist slightly on each stride without rotating fingers off the handle.
- local_grip+=Vector3(.034,.17,-.053)*raised
- local_grip+=(1.-.72*raised)*motion*Vector3(.012*sin(phase-.4),-.009*cos(2.*phase-.6),.012*cos(phase-.4))
- local_grip=local_grip.rotated(Vector3.UP,turn_lag*.5)
- var palm=reach(0,actor.to_global(last_grip.lerp(local_grip,blend)),1.)
+ # Rest the elbow low against the coat. As he steps out, bring the light
+ # in towards the ribs and let the forearm absorb the shoulder motion.
+ var local_grip=Vector3(-.251-.089*attention.x,1.091+.14*attention.y,-.381)
+ # Follow a rightward sweep across the chest with the whole left arm.
+ local_grip.x+=.11*smoothstep(.04,.79,-attention.x)
+ local_grip+=Vector3(.035*brisk,.069*motion+.067*brisk+.026*drive,.028*brisk-.028*drive)*relaxed
+ local_grip+=Vector3(.061,.296,-.117)*raised
+ local_grip+=Vector3(.007*sin(.94*t),.009*sin(t*2.7-.41),.007*sin(t*1.74))*(1.-.78*raised)
+ local_grip+=(1.-.78*raised)*motion*Vector3(.023*sin(phase-.4),-.021*cos(2.*phase-.65),.027*cos(phase-.61))
+ local_grip=local_grip.rotated(Vector3.UP,turn_lag*.78)
+ if dt>0.:
+  brush=maxf(shoulder_room(),move_toward(brush,0.,dt*3.58))
+  var lean=brush*blend
+  actor.trunk.rotation.z-=.151*lean
+  actor.head.rotation.z+=.123*lean
+  actor.trunk.position.x+=.080*lean
+  local_grip.x+=.109*lean
+ var palm=actor.to_global(last_grip.lerp(local_grip,blend))
  # Let the beam settle 120 ms after the arm, keeping the glove rigid on the light.
- var aim=Vector3(.126-.021*motion*sin(phase-.75),-.036-.018*motion*cos(2.*phase-1.1),-1.)
+ var aim=Vector3(.126-.027*motion*sin(phase-.82),-.062-.029*motion*cos(2.*phase-1.26),-1.)
+ aim.y+=.008*sin(t*2.7-.86)-.032*drive
  aim=aim.rotated(Vector3.RIGHT,attention.y).rotated(Vector3.UP,attention.x*.88)
  var along=last_beam.lerp(aim.rotated(Vector3.UP,turn_lag),smoothstep(0.,.97,t))
  var direction=actor.global_basis*along
  if raised>0.:
   direction=direction.lerp((point-palm).normalized(),raised*blend)
- flashlight(palm,palm+direction)
+ if dt>0.:
+  var limit=maxf(extension_limit(palm),extension_limit(palm+direction.normalized()*.15))
+  tucked=maxf(limit,move_toward(tucked,0.,dt*3.46))
+  if tucked>.0:
+   var amount=tucked*blend
+   var close=actor.to_global(Vector3(-.192+.091*brush,1.019+.061*raised,-.137))
+   actor.trunk.rotation.y+=.16*amount
+   palm=palm.lerp(close,amount)
+   var lowered=actor.global_basis*Vector3(.165,-.985,.045).normalized()
+   direction=direction.normalized().slerp(lowered,amount)
+ var wall=maxf(tucked,brush)*blend
+ flashlight(palm,palm+direction,wall,point,raised*blend*(1.-wall))
  props.torch.visible=actor.visible
- beam_strength=lerpf(.425,4.6+3.8*raised,blend)
+ beam_strength=lerpf(.425,(4.6+3.8*raised)*(1.-.68*tucked),blend)
+ actor.expression(gaze,w.eyelids(t+DURATION),expression(t+DURATION,raised))
  actor.sync_skin()
 
 func briefing(t):
@@ -154,37 +183,18 @@ func briefing(t):
  var lift=ramp(t,6.51,7.99)
  var look=ramp(t,9.52,10.96)
  var lower=ramp(t,10.37,11.93)
- var bend=.105+.26*grab-.24*lift+.014*sin(t*2.35)
+ var bend=.105+.58*grab-.68*lift+.014*sin(t*2.35)
  w.player.position=car(Vector3(.09,.005,2.52))
  actor.rotation.y=-.116
  actor.pose(0.,0.,t)
- actor.trunk.rotation.x=-bend
- actor.head.rotation=Vector3(-.357+.045*grab+.04*sin(t*3.)+.39*look,.056*sin(t*2.7)+.63*look,.025*sin(t*1.6))
  var f=props.folder
- var p=Vector3(.09+.017*lift*sin(t*2.),.917+.424*lift-.128*lower,1.816+.232*lift+.063*lower)
+ var p=Vector3(.09+.017*lift*sin(t*2.),.977+.341*lift-.128*lower,1.966+.129*lift+.063*lower)
  p.y+=lift*.006*sin(t*3.1)
  f.position=car(p)
- f.rotation=Vector3(.87*lift-.17*lower,-.116+.09*lift*sin(t*1.5),-.062*lift+.032*lift*sin(t*2.))
+ f.rotation=Vector3(.68*lift-.17*lower,-.116+.09*lift*sin(t*1.5),-.062*lift+.032*lift*sin(t*2.))
  props.cover.visible=lift<.19
- # Pinch the edges first. Turn the palms up and slide the fingers under
- # the covers only once the file has cleared the car.
- var bend_hand=smoothstep(6.84,7.36,t)
- # Draw both palms in as the thumbs give way to the supporting fingers.
- var tuck=ramp(bend_hand,.36,.62)*(1.-ramp(bend_hand,.65,.85))
- var support=ramp(bend_hand,.54,.67)*(1.-ramp(bend_hand,.8,.91))
- var prepare_grip=ramp(t,5.24,5.60)*(1.-grab)
- for i in range(2):
-  var s=i*2-1
-  var pos=Vector3(.137*s,.042,.192).lerp(Vector3(.105*s,-.0282,.182),bend_hand)
-  pos+=Vector3(.040*s,-.019,0)*sin(bend_hand*PI)
-  pos+=Vector3(-s*.012*tuck,.0025*support,0.)
-  pos+=Vector3(.062*s,.141,.063)*sin(grab*PI)
-  var frame=f.global_transform.translated_local(pos)
-  frame=frame.rotated_local(Vector3.BACK,-s*PI*.5*bend_hand).rotated_local(Vector3.RIGHT,PI*.5)
-  reach(i,frame*actor.WRIST,smoothstep(0.,1.,grab),true)
-  # Open before reaching, then let the solved pinch take full control.
-  actor.curl(i,actor.current_curl(i).lerp(Vector3(.08,.095,.055),prepare_grip))
-  actor.grasp_file(i,frame,bend_hand,grab)
+ actor.hold_file(t,f.global_transform,grab,bend)
+ actor.head.rotation+=Vector3(-.357*(1.-grab)+.04*sin(t*3.)+.39*look,.056*sin(t*2.7)+.63*look,.025*sin(t*1.6))
  var pulse=pow(.5+.5*cos(t*4.86),6.)
  key=car(Vector3(-.53,1.92,1.58))
  tint=Vector3(.55,.41,.275)+Vector3(.43,.17,.029)*pulse
@@ -224,7 +234,7 @@ func walk(t):
  var eye=p+Vector3(2.516-.502*u,1.03+.637*u+.013*sin(distance*TAU/.63),1.59-.675*u)
  lens(eye,p+Vector3(0,1.019+.378*u,.49),45.-17.*u,9.,p+Vector3(0,1.41,0))
  key=p+Vector3(.81,1.97,.64)
- tint=Vector3(1.34,2.14,1.83)
+ tint=Vector3(1.102,1.364,1.295)
  exposure=1.18
  step(1.+distance*PI/.63)
 
@@ -268,10 +278,12 @@ func inspection(t):
  pt=pt.lerp(Vector3(.148,.173,.06),mid)
  pt+=Vector3(.061*sin(t*1.83),.016*sin(t*2.16),.027*cos(t*2.094))
  pt.y-=up*.79
- var goal=actor.to_global(Vector3(-.226+.045*cos(t*1.49),1.166+.048*sin(t*1.16)+.134*light-.114*up,-.492-.102*lean+.11*up))
+ # Carry the wrist across with the beam when he examines the far pocket.
+ var goal=actor.to_global(Vector3(-.226+.045*cos(t*1.49)+.161*mid,
+  1.166+.048*sin(t*1.16)+.134*light-.114*up,-.492-.102*lean+.11*up))
  inspection_goal=goal
- var palm=reach(0,goal,light)
- flashlight(palm,bed(pt).lerp(palm+Vector3(.1,-1.,0),1.-light))
+ var palm=actor.hands[0][0].global_position.lerp(goal,light)
+ flashlight(palm,bed(pt).lerp(palm+Vector3(.1,-1.,0),1.-light),0.,bed(pt),light*(1.-up))
  beam_strength=ramp(t,18.48,18.56)*.425
  var face=actor.head.global_position+actor.head.global_basis*Vector3(0,.032,-.098)
  key=bed(Vector3(-.61,1.15,.88))
@@ -334,7 +346,44 @@ func inspection(t):
   focus=lerpf(eye.distance_to(props.exhibit.global_position),eye.distance_to(face),ramp(t,36.19,37.57))
   tint=Vector3(.36,.5,.75)
 
+func focus_eyes(t):
+ # Offsets are fractions of the iris patch width and height. Look across
+ # the file in short fixations, then find the doorway ahead of the chin.
+ if t<11.75:
+  var read=ramp(t,5.47,6.42)-ramp(t,9.33,9.57)
+  var line= -.031+.03*ramp(t,7.56,7.63)+.037*ramp(t,7.92,8.)-.069*ramp(t,8.26,8.34)
+  line+=.042*ramp(t,8.74,8.81)
+  return read*Vector2(line,.135)+Vector2(-.057,-.07)*(ramp(t,9.33,9.46)-ramp(t,9.99,10.96))
+ if t<15.5:return Vector2(.055,-.023)*(ramp(t,13.43,13.56)-ramp(t,14.,15.42))
+ var study=ramp(t,17.4,18.3)-ramp(t,25.79,26.01)
+ var glance=ramp(t,25.81,25.96)-ramp(t,26.33,26.87)
+ var look=ramp(t,32.26,32.43)-ramp(t,32.88,33.42)
+ var lift=ramp(t,35.65,35.8)-ramp(t,36.16,37.71)
+ return Vector2(.016,.117)*study+Vector2(-.048,-.061)*glance+Vector2(.045,-.06)*look+Vector2(.041,-.131)*lift
+
+func expression(t,raised=0.):
+ # The memo is a voice-over. Small asymmetrical changes of the brow
+ # and a closed-mouth lip press follow his attention, without speech.
+ if t<15.5:
+  var read=ramp(t,6.51,7.44)-ramp(t,9.21,9.49)
+  var notice=ramp(t,9.32,9.63)-ramp(t,9.94,10.66)
+  var intent=ramp(t,10.31,11.02)-ramp(t,13.54,14.18)
+  var lips=ramp(t,8.48,9.06)-ramp(t,9.44,10.01)
+  return Vector3(-.41*read+.93*notice-.46*intent,-.32*read+.54*notice-.33*intent,.8*lips+.37*intent)
+ if t<DURATION:
+  var recoil=ramp(t,25.64,26.04)-ramp(t,27.14,27.84)
+  var consider=ramp(t,32.31,32.89)-ramp(t,33.67,34.49)
+  var question=ramp(t,36.73,37.61)-ramp(t,38.17,38.97)
+  var lips=ramp(t,32.86,33.21)-ramp(t,33.9,34.53)
+  return Vector3(-.52*recoil+.62*consider-.68*question,-.26*recoil-.32*consider+.78*question,
+    recoil*.94+.88*lips+.46*question)
+ var cycle=fposmod(t,31.7)
+ var scan=ramp(cycle,14.61,14.92)-ramp(cycle,15.46,15.89)
+ var ease=ramp(t,DURATION,DURATION+.77)
+ return Vector3(.21*scan-.38*raised,.34*scan-.49*raised,.18*(.5+.5*cos(t*1.58))+.42*raised)*ease
+
 func direct(t):
+ gaze=focus_eyes(t)
  actor=w.officer
  props.folder.visible=t<11.75
  props.cover.visible=false
@@ -342,6 +391,7 @@ func direct(t):
  if t<11.75:briefing(t)
  elif t<15.5:walk(t)
  else:inspection(t)
+ actor.expression(gaze,w.eyelids(t),expression(t))
  actor.sync_skin()
 
 # Perspective from the local key light. Only added objects and the actor cast

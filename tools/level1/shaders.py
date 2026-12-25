@@ -16,7 +16,7 @@ uniform float TIME;
 skin = """
 layout(location=5) in ivec4 bone;
 layout(location=6) in vec4 weight;
-uniform mat4x3 joints[32];
+uniform mat4x3 joints[128];
 uniform bool skinned;
 mat4x3 deformation(){
  if(!skinned)return mat4x3(1.);
@@ -57,8 +57,10 @@ def source(label):
     src = re.sub(r'^(shader_type|render_mode).*$', '', src, flags=re.M)
     return re.sub(r'(uniform sampler2D \w+)\s*:[^;]+;',r'\1;',src)
 
-for idx, label in enumerate(['winter','contact','footprint','vapour','halo','storm']):
+for idx, label in enumerate(['winter','contact','footprint','vapour','glazing','halo','storm']):
     src = source(label)
+    # Capture stores the imported surface tint in its vertex colors.
+    src = src.replace('uniform vec4 dye : source_color = vec4(1.);', '').replace('dye.rgb', 'COLOR.rgb')
     # The offline shadow map already includes the cot.
     src = src.replace('uniform vec3 cot;', 'const vec3 cot=vec3(0.,-1000.,0.);')
     top, later = src.split('void vertex()')
@@ -72,7 +74,11 @@ void main(){
  UV2=in_data;
  POSITION=PROJECTION_MATRIX*VIEW_MATRIX*MODEL_MATRIX*vec4(VERTEX,1.);
  """+vertex[1:]+"\n}\n"
+    if label == 'halo':
+        fragment = fragment.replace('SCREEN_UV', '(gl_FragCoord.xy / vec2(textureSize(depth_map,0)))')
     if label == 'winter':
+        # The portrait is animated after skinning and before projection.
+        vertex = vertex.replace(' local_n=NORMAL;', ' local_n=NORMAL; POSITION=PROJECTION_MATRIX*VIEW_MATRIX*vec4(world,1.);')
         vertex = vertex.replace('layout(location=0) in vec3 VERTEX;', skin + 'layout(location=0) in vec3 rest_pos;')
         vertex = vertex.replace('layout(location=1) in vec3 NORMAL;', 'layout(location=1) in vec3 rest_normal;')
         vertex = vertex.replace(' COLOR=in_color;', '''
@@ -116,10 +122,10 @@ void main(){
  result=vec4(COLOR,1.);
 }
 """
-write(6,fullscreen,sky)
-write(7,fullscreen,(here/'lens.frag').read_text())
+write(7,fullscreen,sky)
+write(8,fullscreen,(here/'lens.frag').read_text())
 
-write(8,common + skin + """
+write(9,common + skin + """
 layout(location=0) in vec3 VERTEX;
 void main(){
  vec3 q=(cast_view*MODEL_MATRIX*vec4(deformation()*vec4(VERTEX,1.),1.)).xyz;

@@ -1,20 +1,25 @@
-"""Export the evaluated Ment.blend geometry for the officer's existing pose rig.
+"""Export the evaluated Ment-v03.blend geometry for the officer's existing pose rig.
 
 Run in background Blender, then pack the arrays with tools/ment.gd. The source
 is in a T pose. The game's bind pose has lowered arms and narrower foot spacing.
 """
 from pathlib import Path
+import sys
 import bpy
 import numpy as np
 from mathutils import Vector
 from mathutils.kdtree import KDTree
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ment_v03
+import greatcoat
 
 root = Path(bpy.data.filepath).parent
 out = root / ".ment-build"
 out.mkdir(exist_ok=True)
 graph = bpy.context.evaluated_depsgraph_get()
 atlas = bpy.data.images["ment-character-sheet.png"]
-(root / "game/art/ment.png").write_bytes(atlas.packed_file.data)
+v03 = 'Glove | fitted leather L' in bpy.data.objects
 
 # Material IDs in the source file -> winter shader surface and sRGB tint.
 # UVs for the portrait, embroidered crests and wool come from the blend.
@@ -101,11 +106,16 @@ def bind(p, normal, part, name, side, index, rings):
     nx, ny, nz = -normal.x, normal.z, normal.y
     shoulder = 3 if side < 0 else 8
     hip = shoulder + 2
-    if part == "Gloves" or name.startswith(("Greatcoat | tailored sleeve", "Armscye", "Sleeve |", "Cuff |", "Turned cuff")):
+    if name.startswith("Glove | fitted leather"):
+        base = 13 if side < 0 else 19
+        weights = ment_v03.glove_weights(y*1000., rings[index].value, shoulder+1, base, ramp)
+    elif part == "Gloves" or name.startswith(("Greatcoat | tailored sleeve", "Armscye", "Sleeve |", "Cuff |", "Turned cuff")):
         # Project the straight sleeve axis onto the two original arm segments.
         # The palm centre must coincide with the reach() IK target.
         u = abs(x)/.004
         v = (y - (.004*(367 - .105*(u-60)))) * .96
+        if v03:
+            v = (y-(1.406+.00040*(175-u))) * .96
         upper = (u-56)/60
         lower = (u-116)/77
         bend = ramp(102, 130, u)
@@ -135,7 +145,7 @@ def bind(p, normal, part, name, side, index, rings):
                 # the knuckles. Only the wrist blends with the forearm.
                 wrist = ramp(174, 184, u)
                 palm = 13 if side < 0 else 19
-                center = .004*(354.7-.115*(u-193))
+                center = (1.406+.0004*(175-u)) if v03 else .004*(354.7-.115*(u-193))
                 x += (side*(.257+(p.z-center)*.593)-x)*wrist
                 y += (.818+(193-u)*.00365-y)*wrist
                 z += (.011+(p.y-.004)*.754-z)*wrist
@@ -152,14 +162,14 @@ def bind(p, normal, part, name, side, index, rings):
         # A rigid translation preserves the sculpt from brow through chin.
         # Only the throat and the lower ends of the ear flaps join the coat.
         y -= .093
-        neck = ramp(1.478,1.533,y)
+        neck = ramp(1.464,1.516,y) if v03 else ramp(1.478,1.533,y)
         z -= .029*neck
         if name.startswith(("Face |", "Head |")) or part == "Service cap":
             assert neck == 1., "The neck blend must end below the jaw"
         # Seat both badges and their relief against the felt in profile.
-        if name.startswith(("Cap | sunburst","Cap | gilt rays","Enamel | crown")):
+        if not v03 and name.startswith(("Cap | sunburst","Cap | gilt rays","Enamel | crown")):
             z += .003 + .11*(p.z-1.891)
-        if name.startswith(("Cap | wreath","Enamel | badge")):
+        if not v03 and name.startswith(("Cap | wreath","Enamel | badge")):
             z += .003
         weights = [(SPINE, 1-neck), (HEAD, neck)]
     else:
@@ -167,13 +177,28 @@ def bind(p, normal, part, name, side, index, rings):
         z -= .026*ramp(1.28,1.54,y)
         if name.startswith(("Rank |", "Epaulette |", "Shoulder board")):
             y += .002
-        if name.startswith("Collar | underfold"):
+        if not v03 and name.startswith("Collar | underfold"):
             tuck = ramp(1.47,1.56,y)
             y -= .031*tuck
             z += .042*tuck*ramp(.068,.135,abs(x))-.006
         hem = 1-ramp(.88,1.15,y)
+        if v03 and name.startswith(("Collar | underfold", "Collar | inner roll")):
+            # Keep the backing tucked inside the lowered shearling roll.
+            tuck = ramp(1.37, 1.49, y)
+            if name.startswith("Collar | underfold"):
+                y -= .024*tuck
+                z += .016*tuck
+                x *= .96
+            else:
+                y -= .016*tuck
+                z += .006*tuck
         if name.startswith("Collar | curly"):
             # Lower the front roll so head turns clear the chin.
+            if v03:
+                # Account for the depth of the omitted wool pile.
+                x += nx*.004
+                y += ny*.004
+                z += nz*.004
             front = ramp(.01,.14,-z)
             y -= .022+.006*front
             z += .006*front
@@ -189,47 +214,84 @@ def bind(p, normal, part, name, side, index, rings):
 
 
 vertices, normals, colors, uv, kinds, bones, weights, indices = ([] for _ in range(8))
-# The two crest decals are single surfaces in the source. Back them in
-# the export copy only so the gap to the curved cap isn't visible side-on.
-for badge in ("Cap | sunburst","Cap | wreath and cockade"):
-    decal = bpy.data.objects[badge]
-    for poly in decal.data.polygons:
-        poly.use_smooth = False
-    backing = decal.modifiers.new("Badge backing", "SOLIDIFY")
-    backing.thickness = .006
-    backing.offset = -1
-graph.update()
-for obj in sorted(bpy.context.scene.objects, key=lambda o: o.name):
-    if obj.type != "MESH" or not obj.get("ment"):
-        continue
+if v03:
+    ment_v03.bake_eyes(bpy.context.scene.objects["Eyes | inset glints"], out / "eyes.png")
+    greatcoat.relax_sleeves(bpy.context.scene, graph)
+    greatcoat.bake(bpy.context.scene, graph, out / "coat.png")
+    greatcoat.bake_collar(bpy.context.scene, graph, out / "collar.png")
+    objects = ment_v03.prepare(bpy.context.scene, graph)
+else:
+    # The original Ment.blend has flat decals and separate fingers.
+    for badge in ("Cap | sunburst","Cap | wreath and cockade"):
+        decal = bpy.data.objects[badge]
+        for poly in decal.data.polygons:
+            poly.use_smooth = False
+        backing = decal.modifiers.new("Badge backing", "SOLIDIFY")
+        backing.thickness = .006
+        backing.offset = -1
+    graph.update()
+    objects = sorted((o for o in bpy.context.scene.objects if o.type == "MESH" and o.get("ment")),
+                     key=lambda o: o.name)
+
+for obj in objects:
     part = obj.users_collection[0].name.split(" • ")[-1]
     evaluated = obj.evaluated_get(graph)
     mesh = evaluated.data  # Includes the current nose and lips shape key.
     transform = evaluated.matrix_world
     nmat = transform.to_3x3().inverted().transposed()
     side = -1 if transform.translation.x > 0 else 1
+    if v03:
+        # New objects may have their origin on the coat centreline.
+        side = -1 if (transform @ mesh.vertices[0].co).x > 0 else 1
+    panel = None
+    if v03 and obj.name in greatcoat.PANELS:
+        panel = greatcoat.PANELS.index(obj.name)
+        pattern = greatcoat.project(greatcoat.world_vertices(evaluated), panel)[:, :2]
     materials = []
     for material in mesh.materials:
-        k, tint = surface[int(material.name[:2])]
+        if material.name[:2].isdigit():
+            k, tint = surface[int(material.name[:2])]
+        else:
+            k, tint = ment_v03.MATERIALS[material.name]
+        if obj.name == 'Collar | curly black shearling':
+            k = 138
+        if obj.name == 'Cap | laid gold cord':
+            k = 103
         materials.append((k, tuple(c/255 for c in bytes.fromhex(tint))))
-    layer = mesh.uv_layers.active.data
+    layer = mesh.uv_layers.active.data if mesh.uv_layers.active else None
     face = obj.name.startswith("Face |")
     if face:
         profile = mesh.uv_layers["Profile"].data
         cheek = mesh.attributes["Cheek blend"].data
+        nostril = mesh.attributes["Nostril shadow"].data if v03 else None
+    iris = mesh.attributes["Iris"].data if obj.name.startswith("Eyes |") else None
+    folds = mesh.attributes.get("Fold shade")
     corners = mesh.corner_normals
-    smooth = cheek_normals(mesh) if face else {}
+    smooth = cheek_normals(mesh) if face and not v03 else {}
     rings = None
-    if part == 'Gloves' and obj.name.startswith(('Index','Middle','Ring','Little','Glove | thumb')):
+    if obj.name.startswith("Glove | fitted leather"):
+        rings = mesh.attributes["Opposition"].data
+    elif part == 'Gloves' and obj.name.startswith(('Index','Middle','Ring','Little','Glove | thumb')):
         rings = glove_rings(obj, mesh, transform)
     cache = {}
     for tri in mesh.loop_triangles:
+        # Some coplanar crest rays and bevel ends collapse to a line.
+        if not tri.area:
+            continue
         k, rgb = materials[tri.material_index]
+        if panel is not None and k == 53:
+            k = 104 + panel
+            wrap = np.ptp(pattern[list(tri.vertices), 0]) > .5
         # Godot uses clockwise front faces. Preserve hard edges and UV splits.
         for loop in reversed(tri.loops):
             idx = mesh.loops[loop].vertex_index
-            tex = layer[loop].uv
+            tex = layer[loop].uv if layer is not None else Vector((0., 0.))
+            if 104 <= k <= 106:
+                u, v = pattern[idx]
+                tex = Vector((u+1 if wrap and u < .5 else u, v))
             n = smooth.get(idx, corners[loop].vector)
+            if not n.length_squared:
+                n = tri.normal
             side_uv = profile[loop].uv[:] if face else None
             key = idx, n[:], tex[:], tri.material_index, side_uv
             if key not in cache:
@@ -237,27 +299,55 @@ for obj in sorted(bpy.context.scene.objects, key=lambda o: o.name):
                 p = transform @ mesh.vertices[idx].co
                 pos, normal, (ids, influence) = bind(p, nmat @ n, part, obj.name, side, idx, rings)
                 vertices.append(pos)
-                normals.append(normal)
-                uv.append((tex.x,1-tex.y) if k in (10,58,59) else tex[:])
+                normals.append(Vector(normal).normalized()[:])
+                if k in (10, 58, 59):
+                    uv.append((tex.x, 1-tex.y))
+                elif v03 and k <= 57:
+                    # Cloth coordinates are in 4 mm units. Snap to 1/16 mm
+                    # to suppress rounding noise from bevel interpolation.
+                    uv.append((round(tex.x*64)/64, round(tex.y*64)/64))
+                else:
+                    uv.append(tex[:])
                 if face:
                     # Store the authored profile UV and point mask in the skin
                     # color channels. Match the atlas rectangle in winter.gdshader.
                     u = (side_uv[0]*1536-1184)/128
                     v = ((1-side_uv[1])*1024-608)/288
                     assert 0 <= u <= 1 and 0 <= v <= 1, (u,v,side_uv)
-                    colors.append((u, v, cheek[idx].value, 1.))
+                    shade = 1.-.88*nostril[idx].value if nostril is not None else 1.
+                    colors.append((u, v, cheek[idx].value, shade))
+                elif iris is not None:
+                    # Blender's Iris attribute is linear. Winter uses sRGB tints.
+                    colors.append(tuple(max(0., c)**(1/2.2) for c in iris[idx].color[:3]) + (1.,))
                 elif k == 10:
                     colors.append((0., 0., 0., 1.))  # Throat uses only the front UV.
+                elif folds is not None:
+                    # The wool's multiply layer is in linear space in Blender.
+                    colors.append((*rgb, (1.-.5*folds.data[idx].value)**(1/2.2)))
                 else:
                     colors.append((*rgb, 1.))
-                kinds.append((k,0.))
+                # Eye patches use the second slot to identify their atlas half.
+                kinds.append((k, float(p.x > 0) if iris is not None else 0.))
                 bones.append(ids)
                 weights.append(influence)
             indices.append(cache[key])
 
-assert len(indices)//3 < 50000 and np.allclose(np.sum(weights,axis=1),1)
+assert 0 < len(indices)//3 < 50000, len(indices)//3
+assert np.min(weights) >= 0 and np.allclose(np.sum(weights,axis=1),1)
+assert np.isfinite(vertices).all() and np.allclose(np.linalg.norm(normals,axis=1),1)
+if v03:
+    ment_v03.contact_shading(vertices, normals, indices, kinds, colors)
+    for name in ("coat.png", "eyes.png", "collar.png"):
+        target = root / "game/art" / name
+        pixels = (out / name).read_bytes()
+        if not target.exists() or target.read_bytes() != pixels:
+            target.write_bytes(pixels)
+texture = root / "game/art/ment.png"
+if not texture.exists() or texture.read_bytes() != atlas.packed_file.data:
+    texture.write_bytes(atlas.packed_file.data)
 with (out / "ment.bin").open("wb") as file:
     np.array([len(vertices),len(indices)],dtype="<i4").tofile(file)
     for arr in [vertices,normals,colors,uv,kinds,bones,weights,indices]:
         np.asarray(arr,dtype="<i4" if arr is bones or arr is indices else "<f4").tofile(file)
+    file.write(Path(bpy.data.filepath).name.encode("utf-8"))
 print("Ment:",len(vertices),"vertices,",len(indices)//3,"triangles")

@@ -7,8 +7,10 @@ var footsteps=[]
 var current_step=0
 var wind=AudioStreamPlayer.new()
 var grocery_line=AudioStreamPlayer.new()
-var sanitar_impact=AudioStreamPlayer.new()
+var sanitar_laugh=AudioStreamPlayer.new()
 var street_reaction=AudioStreamPlayer.new()
+var kiosk_knock=AudioStreamPlayer3D.new()
+var kiosk_reply=AudioStreamPlayer3D.new()
 var bell=AudioStreamPlayer3D.new()
 var hum=AudioStreamPlayer3D.new()
 var next_bell=11.4
@@ -24,13 +26,25 @@ func _ready():
  wind.stream=preload("res://art/wind.wav")
  wind.volume_db=-18
  add_child(wind)
- sanitar_impact.stream=preload("res://art/sanitar_impact.wav")
- add_child(sanitar_impact)
+ sanitar_laugh.stream=preload("res://art/laugh+reverb.mp3")
+ add_child(sanitar_laugh)
  grocery_line.stream=preload("res://art/grocery_entry.wav")
  street_reaction.stream=preload("res://art/street_reaction.wav")
  for line in [grocery_line,street_reaction]:
   line.volume_db=-2.
   add_child(line)
+ kiosk_knock.stream=preload("res://art/kiosk_knock.wav")
+ kiosk_knock.max_polyphony=3
+ kiosk_knock.volume_db=-4.
+ kiosk_reply.stream=preload("res://art/kiosk_reply.wav")
+ kiosk_reply.volume_db=-2.
+ var shutter=preload("res://kiosk.gd").SHUTTER
+ kiosk_knock.position=shutter+Vector3(0,1.4,.2)
+ kiosk_reply.position=shutter+Vector3(.32,1.57,0)
+ for source in [kiosk_knock,kiosk_reply]:
+  source.unit_size=3.
+  source.max_distance=14.
+  add_child(source)
  # A stride at the faster pace lasts less than the recorded heel tail.
  # Leave the previous sample playing when the next boot touches down.
  for i in 3:
@@ -76,4 +90,4 @@ func land(on_snow,speed):
  heel.play()
 
 func silence():
- for source in [wind,hum,bell,motor,grocery_line,sanitar_impact,street_reaction]+footsteps:source.stop()
+ for source in [wind,hum,bell,motor,grocery_line,sanitar_laugh,street_reaction,kiosk_knock,kiosk_reply]+footsteps:source.stop()

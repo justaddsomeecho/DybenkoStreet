@@ -24,6 +24,14 @@ var rotten_eggs=MultiMeshInstance3D.new()
 var egg_targets=[]
 var scale_tray
 var egg_counter:Transform3D
+var storefront:Transform3D
+var interior=Node3D.new()
+var contacts
+var doors=[]
+var dark_glass
+var canopy_lamps=[]
+var canopy_glow
+var closed=false
 var blades
 var seconds
 var world
@@ -52,6 +60,7 @@ func update_visibility(camera:Camera3D):
  camera.set_cull_mask_value(INTERIOR,through or indoors)
 
 func tick(time):
+ if closed:return
  if blades:
   blades.rotation.y=fmod(time*2.35,TAU)
  if seconds:
@@ -69,8 +78,8 @@ func camera_limit(p,size):
 func fixture(p,size,c,k=0,overhang=0.):
  b.box(p,size,c,k,0.,.61)
  if p.y-size.y*.5<.06 and size.x<7.:
-  world.shade.transform=b.transform
-  world.shade.shadow(Vector3(p.x,.027,p.z),size.x+1.01,size.z+1.04,.84)
+  contacts.transform=b.transform
+  contacts.shadow(Vector3(p.x,.027,p.z),size.x+1.01,size.z+1.04,.84)
  solid(p,size+Vector3.RIGHT*2.*overhang)
 
 func print_card(p,width,height,tile,emit=.06):
@@ -95,16 +104,23 @@ func pane(p,u,v):
 
 func build(w,frame,paint):
  world=w
+ storefront=frame
+ interior.name="Гастроном • interior"
+ w.add_child(interior)
+ contacts=Batch.new(w.contact)
  rng.seed=1988
  b=Batch.new(w.winter)
  b.transform=frame
  glass=Batch.new(w.glazing)
  entrance(paint)
- room()
- b.finish(w,"Гастроном • walls and doors")
+ b.finish(w,"Гастроном • entrance")
  b=Batch.new(w.winter)
  b.transform=frame
- goods=preload("res://stock.gd").new(b,world.shade)
+ room()
+ b.finish(interior,"Sales floor")
+ b=Batch.new(w.winter)
+ b.transform=frame
+ goods=preload("res://stock.gd").new(b,contacts)
  goods.room_details()
  finish_stock("Services")
  for i in 3:
@@ -125,10 +141,15 @@ func build(w,frame,paint):
  ceiling_fan()
  clock_face()
  finish_stock("Checkout")
- glass.finish(w,"Гастроном • display glass")
+ glass.finish(interior,"Display glass")
+ contacts.finish(interior,"Contact shadows")
+ contacts=null
+ goods=null
+ glass=null
+ b=null
 
 func finish_stock(title):
- var stock=b.finish(world,"Гастроном • "+title)
+ var stock=b.finish(interior,"Гастроном • "+title)
  stock.layers=1<<(INTERIOR-1)
  stock.visibility_range_end=39.
  stock.visibility_range_end_margin=3.
@@ -150,18 +171,13 @@ func entrance(paint):
  for side in [-1,1]:
   var x=3.1+side*HALF
   b.box(Vector3(x,1.255,.36),Vector3(.11,2.51,1.07),TEAL,4)
-  # Doors stand open against the jambs. Keep both camera and player out of the panes.
-  b.push(Vector3(x,0,1.41),Vector3(0,-side*PI/2,0))
-  solid(Vector3(0,1.215,0),Vector3(1.17,2.43,.09))
-  for edge in [-.54,.54]:
-   b.box(Vector3(edge,1.235,0),Vector3(.092,2.43,.09),TEAL,4)
-  for y in [.31,1.08,2.4]:
-   b.box(Vector3(0,y,0),Vector3(1.,.55 if y<.5 else .10,.088),TEAL,4)
-  pane(Vector3(0,1.45,0),Vector3.RIGHT*.5,Vector3.UP*.9)
-  for z in [-.095,.095]:
-   b.rod(Vector3(-.44,1.1,z),Vector3(.44,1.1,z),.026,CREAM)
-   for a in [-.42,.42]:b.rod(Vector3(a,1.1,0),Vector3(a,1.1,z),.024,STEEL)
-  b.pop()
+  build_door(x,side)
+ # An opaque pane behind the closed leaves seals the opening, including the transom.
+ var backing=Batch.new(world.winter)
+ backing.quad(Vector3.ZERO,Vector3.RIGHT*HALF,Vector3.UP*1.26,Color("#13222a"),5)
+ dark_glass=backing.finish(doors[0],"Dark glass")
+ dark_glass.position=Vector3(.585,1.26,-.048)
+ dark_glass.hide()
  b.box(Vector3(3.1,.022,.39),Vector3(2.36,.012,1.08),STEEL,4)
  for j in 17:b.box(Vector3(3.1,.032,.87-j*.059),Vector3(2.3,.01,.036),DARK)
  for i in range(-3,4):
@@ -172,6 +188,50 @@ func entrance(paint):
    b.box(Vector3(x,2.62-.115*slat,-.186),Vector3(2.91,.068,.025),Color("#58726a"),4)
   for dx in [-1.46,0.,1.46]:b.box(Vector3(x+dx,1.63,-.21),Vector3(.052,2.07,.048),CREAM)
   b.box(Vector3(x,.625,-.23),Vector3(3.01,.067,.25),CREAM)
+
+func build_door(x,side):
+ # Keep each leaf, its glass, and its collision together for the flashlight and camera.
+ var door=StaticBody3D.new()
+ door.name="Гастроном • door "+str(side)
+ door.transform=b.transform*Transform3D(Basis(Vector3.UP,-side*PI/2),Vector3(x,0,1.41))
+ world.add_child(door)
+ doors.append(door)
+ var shape=CollisionShape3D.new()
+ shape.shape=BoxShape3D.new()
+ shape.shape.size=Vector3(1.17,2.43,.09)
+ shape.position.y=1.215
+ door.add_child(shape)
+ var leaf=Batch.new(world.winter)
+ for edge in [-.54,.54]:
+  leaf.box(Vector3(edge,1.235,0),Vector3(.092,2.43,.09),TEAL,4)
+ for y in [.31,1.08,2.4]:
+  leaf.box(Vector3(0,y,0),Vector3(1.,.55 if y<.5 else .10,.088),TEAL,4)
+ var pane_glass=Batch.new(world.glazing)
+ pane_glass.quad(Vector3(0,1.45,0),Vector3.RIGHT*.5,Vector3.UP*.9,Color.WHITE,-1)
+ pane_glass.finish(door,"Glass")
+ for z in [-.095,.095]:
+  leaf.rod(Vector3(-.44,1.1,z),Vector3(.44,1.1,z),.026,CREAM)
+  for a in [-.42,.42]:leaf.rod(Vector3(a,1.1,0),Vector3(a,1.1,z),.024,STEEL)
+ leaf.finish(door,"Frame")
+
+func close():
+ if closed:return
+ closed=true
+ for i in doors.size():
+  var side=2*i-1
+  doors[i].transform=storefront*Transform3D(Basis.IDENTITY,Vector3(3.1+side*.585,0,.825))
+ dark_glass.show()
+ world.glazing.set_shader_parameter("shop_closed",true)
+ interior.hide()
+ world.torch_shadows.release_branch(interior)
+ interior.queue_free()
+ canopy_glow.hide()
+ # Keep the light indices aligned with the baked shadow atlas.
+ for i in canopy_lamps:world.energy[i]=Vector4.ZERO
+ for mat in [world.winter]+world.officer.materials.values():
+  mat.set_shader_parameter("shop_closed",true)
+  mat.set_shader_parameter("energy",world.energy)
+ world.flakes_material.set_shader_parameter("energy",world.energy)
 
 func room():
  fixture(Vector3(-.5,1.5,-10.07),Vector3(20.8,3.1,.20),CREAM,1)
@@ -414,7 +474,7 @@ func eggs():
   b.pop()
  egg_targets.append(placard(Vector3(0,2.25,.04),2.06,12))
  b.pop()
- fresh_eggs=goods.shells.finish(world,"Гастроном • Fresh eggs")
+ fresh_eggs=goods.shells.finish(interior,"Гастроном • Fresh eggs")
  goods.shells=null
  fresh_eggs.layers=1<<(INTERIOR-1)
  # One instance per cup, including the tray on the scales. Turn the
@@ -432,7 +492,7 @@ func eggs():
  rotten_eggs.material_override=world.winter
  rotten_eggs.layers=fresh_eggs.layers
  rotten_eggs.hide()
- world.add_child(rotten_eggs)
+ interior.add_child(rotten_eggs)
 
 func beam_on_eggs(player,origin,beam):
  # Horizontal distance to the nearest counter edge, in the shop frame.
@@ -479,7 +539,7 @@ func ceiling_fan():
  b.oval(Vector3.DOWN*.065,Vector3(.119,.037,.119),CREAM,0,16,5)
  var pivot=Node3D.new()
  pivot.name="Ceiling fan"
- world.add_child(pivot)
+ interior.add_child(pivot)
  pivot.transform=b.transform
  var fixed=b
  b=Batch.new(world.winter)
@@ -508,7 +568,7 @@ func clock_face():
  b.rod(Vector3.BACK*.119,Vector3(.18,0,.119),.009,DARK)
  var pivot=Node3D.new()
  pivot.name="Clock mechanism"
- world.add_child(pivot)
+ interior.add_child(pivot)
  pivot.transform=b.transform
  var sweep=Batch.new(world.winter)
  sweep.rod(Vector3(0,-.041,.127),Vector3(0,.169,.127),.004,RED)

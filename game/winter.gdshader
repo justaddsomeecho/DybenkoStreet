@@ -25,6 +25,7 @@ uniform vec4 lamps[32];
 uniform vec4 energy[32];
 uniform int count;
 uniform float buzz = 1.0;
+uniform bool shop_closed=false;
 uniform vec3 walker;
 uniform vec3 soles[4];
 uniform vec3 limbs[14];
@@ -211,6 +212,11 @@ void fragment(){
  vec3 base=COLOR.rgb;
  float ao=COLOR.a;
  float emission=UV2.y;
+ if(k==145){
+  // The two fluorescent fittings under the grocery canopy.
+  k=0;
+  if(shop_closed)emission=0.;
+ }
  float shine=.035;
  float power=18.;
  vec3 an=abs(local_n);
@@ -375,6 +381,7 @@ void fragment(){
   power=42.;
  }else if(k>=60 && k<100){
   int id=k-60;
+  if(shop_closed && id==11)emission=0.; // ВХОД
   vec2 pos=clamp(UV,.008,.992);
   vec2 tex;
   if(id<32)tex=(vec2(float(id%4),float(id/4))+pos)/vec2(4.,9.);
@@ -490,6 +497,11 @@ void fragment(){
   base+=vec3(.144,.112,.089)*smoothstep(.42,.76,g.r+.23*grit)*max(.0,n.y);
   shine=.042;
  }else if(k>=20 && k!=136){
+  // The grocery display windows share the apartment curtain tiles.
+  if(shop_closed && k>=44 && k<=51 && p.x>13.2 && p.x<13.45 && p.y<3. && p.z>27.5 && p.z<49.4){
+   emission=0.;
+   base=vec3(.14,.20,.22);
+  }
   float tile=float(k-20);
   vec2 tex=(vec2(mod(tile,4.),floor(tile*.25))+clamp(UV,.008,.992))/vec2(4.,8.);
   base*=texture(atlas,tex).rgb;
@@ -685,11 +697,15 @@ void fragment(){
  // Feather the two lighting environments through the open doorway.
  // A hard plane cuts a bright horizontal seam across the coat mid-step.
  float shop=interior?1.:0.;
- if(p.y<2.52 && abs(p.z-41.54)<1.23 && abs(p.x-13.6)<1.72){
+ if(!shop_closed && p.y<2.52 && abs(p.z-41.54)<1.23 && abs(p.x-13.6)<1.72){
   float aperture=1.-smoothstep(1.02,1.23,abs(p.z-41.54));
   shop=mix(shop,smoothstep(12.05,15.23,p.x),aperture);
  }
- if(shop>0.){
+ if(shop_closed && interior){
+  light=ambient*.12;
+  spec*=.12;
+  emission=0.;
+ }else if(shop>0.){
   vec2 grid=(p.xz-vec2(15.88,29.94))/vec2(3.3,4.);
   vec2 cell=clamp(floor(grid),vec2(0.),vec2(1.,3.));
   light=mix(ambient,vec3(.127,.163,.162)*(.84+.29*n.y),shop);

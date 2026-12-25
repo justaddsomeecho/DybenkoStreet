@@ -246,8 +246,8 @@ func exercise():
   var contact=10.
   for leg in w.officer.legs:
    var shoe=leg[2].global_transform
-   var heel=(shoe*Vector3(0,-.081,.088)).y
-   var toe=(shoe*Vector3(0,-.081,-.202)).y
+   var heel=(shoe*Vector3(0,-w.gait.DROP,w.gait.HEEL)).y
+   var toe=(shoe*Vector3(0,-w.gait.DROP,w.gait.TOE)).y
    contact=min(contact,heel,toe)
   lowest=min(lowest,contact)
   highest=max(highest,contact)

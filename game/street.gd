@@ -6,9 +6,8 @@ const STICK_DEADZONE=.18
 const WALK_SPEED=1.94
 const FAST_WALK_SPEED=2.70
 const STREET_BODY_RANGE=3.
-const BLINK_FADE=.1
-const BLINK_HOLD=.3
-const BLINK_DURATION=2.*BLINK_FADE+BLINK_HOLD
+const VISION_FADE=.1
+const VISION_DURATION=2.
 const LOOK_RATE=Vector2(2.65,1.85) # Radians per second at full deflection.
 const EXIT_WINDOW_MS=1500
 var pad=-1
@@ -20,7 +19,7 @@ var fast_walk=false
 var ls_held={}
 var district=District.new()
 var visited_grocery=false
-var egg_event_start=-1. # Positive locks gameplay controls through both blinks and the gap.
+var egg_event_start=-1. # Positive locks gameplay controls during the vision.
 var street_reaction_at=-1.
 var winter=ShaderMaterial.new()
 var glazing=ShaderMaterial.new()
@@ -50,6 +49,7 @@ var follow_back=0.
 var timer=0.0
 var last_escape=-5000
 var exit_prompt=Label.new()
+var kiosk=preload("res://kiosk.gd").new()
 var audio
 var tracks
 var mist
@@ -163,12 +163,16 @@ func _ready():
  lens.material=ShaderMaterial.new()
  lens.material.shader=preload("res://lens.gdshader")
  lens.material.set_shader_parameter("sanitar",preload("res://art/sanitar.jpg"))
+ lens.material.set_shader_parameter("sanitar_mask",preload("res://art/sanitar_mask.svg"))
+ lens.material.set_shader_parameter("field",preload("res://art/noise.png"))
  lens.mouse_filter=Control.MOUSE_FILTER_IGNORE
  film.prepare(self)
  district.store.rotten_eggs.multimesh.mesh=film.props.shelf_egg
  torch_shadows.prepare(self)
  ui.add_child(opening)
  opening.start(film,lens.material)
+ ui.add_child(kiosk)
+ kiosk.prepare(self)
  ui.add_child(exit_prompt)
  exit_prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
  exit_prompt.grow_horizontal=Control.GROW_DIRECTION_BOTH
@@ -207,11 +211,12 @@ func solid(p,size,angle=0.,camera_only=false):
  s.rotation.y=angle
  (camera_limits if camera_only else level).add_child(s)
  return s
-func glow(p,c,size,intensity=1.,rotating=false):
- var index=halos.vertices.size()
+func glow(p,c,size,intensity=1.,rotating=false,batch=null):
+ if not batch:batch=halos
+ var index=batch.vertices.size()
  for uv in [Vector2.ZERO,Vector2.DOWN,Vector2.ONE,Vector2.RIGHT]:
-  halos.vertex(p,Vector3.UP,c,uv,Vector2(size,intensity),.5 if rotating else 1.)
- halos.face(index,index+1,index+2,index+3)
+  batch.vertex(p,Vector3.UP,c,uv,Vector2(size,intensity),.5 if rotating else 1.)
+ batch.face(index,index+1,index+2,index+3)
 func lamp(p,c,strength,radius,flicker=false,headlight=false,forward_beam=false,rotating=false):
  lamps.append(Vector4(p.x,p.y,p.z,1./(radius*radius)))
  var mode=2. if forward_beam else (-1. if headlight else (1. if flicker else 0.))
@@ -293,6 +298,7 @@ func _input(e):
    toggle_fullscreen()
   return
  if not focused:return
+ kiosk.handle(e)
  if e is InputEventJoypadMotion and e.axis in [JOY_AXIS_LEFT_X,JOY_AXIS_LEFT_Y,JOY_AXIS_RIGHT_X,JOY_AXIS_RIGHT_Y,JOY_AXIS_TRIGGER_LEFT]:
   if absf(e.axis_value)>STICK_DEADZONE:pad=e.device
  if e is InputEventJoypadButton and e.button_index==JOY_BUTTON_LEFT_STICK:
@@ -339,7 +345,9 @@ func _physics_process(dt):
  var locked=egg_event_start>0.
  var dir=Vector3.ZERO
  var horizontal=Vector3.ZERO
- if not locked:
+ if kiosk.active:
+  horizontal=kiosk.approach(dt)
+ elif not locked:
   var axis=Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W))).normalized()
   if axis==Vector2.ZERO:axis=stick(JOY_AXIS_LEFT_X,JOY_AXIS_LEFT_Y)
   dir=Vector3(axis.x,0,axis.y).rotated(Vector3.UP,yaw)
@@ -353,10 +361,12 @@ func _physics_process(dt):
  var actual=player.get_real_velocity()
  speed=lerpf(speed,Vector2(actual.x,actual.z).length(),1.-exp(-dt*13))
  var trigger=pad>=0 and Input.get_joy_axis(pad,JOY_AXIS_TRIGGER_LEFT)>.35
- # Track button releases during the blinks, but keep the current flashlight pose.
- var inspecting=not locked and focused and (inspect_mouse or trigger)
+ # Track button releases during the vision, but keep the current flashlight pose.
+ var inspecting=not locked and not kiosk.active and focused and (inspect_mouse or trigger)
  if not locked:inspection=move_toward(inspection,1. if inspecting else 0.,dt/(.34 if inspecting else .44))
- if inspecting:
+ if kiosk.active:
+  facing=kiosk.FACING
+ elif inspecting:
   facing=lerp_angle(facing,yaw,1.-exp(-dt*9.))
  elif not dir.is_zero_approx():
   facing=lerp_angle(facing,atan2(-dir.x,-dir.z),1.-exp(-dt*12.))
@@ -390,6 +400,7 @@ func _process(dt):
    update_effects(opening.clock)
   return
  timer+=dt
+ kiosk.advance(dt)
  tracks.advance(timer)
  var look=stick(JOY_AXIS_RIGHT_X,JOY_AXIS_RIGHT_Y)
  if not look.is_zero_approx():rotate_view(look*LOOK_RATE*dt)
@@ -427,11 +438,7 @@ func _process(dt):
  var buzz=update_effects(film.DURATION+timer,aiming)
  audio.advance(player.position,timer,buzz)
 
-static func face_blink(t):
- return smoothstep(0.,BLINK_FADE,t)*(1.-smoothstep(BLINK_FADE+BLINK_HOLD,BLINK_DURATION,t))
-
 func update_egg_event():
- const SECOND_BLINK=BLINK_DURATION+.2
  if egg_event_start==0.:
   if street_reaction_at>0. and timer+1e-6>=street_reaction_at:
    street_reaction_at=-1.
@@ -448,24 +455,27 @@ func update_egg_event():
   if hit and hit.collider==target:
    film.props.remove_victim()
    set_level_light(Vector3.ONE)
+   district.store.close()
+   audio.hum.stop()
    street_reaction_at=timer+.4
   return
  if egg_event_start<0.:
   if film.beam_strength<=.01 or not district.store.beam_on_eggs(player.position,film.light_origin,film.beam):return
   egg_event_start=timer
-  audio.sanitar_impact.play()
+  audio.sanitar_laugh.play()
  var elapsed=timer-egg_event_start+1e-6
- var blinks=Vector2(face_blink(elapsed),face_blink(elapsed-SECOND_BLINK))
- lens.material.set_shader_parameter("face_blinks",blinks)
- # Swap the scene at the first peak so the green shop appears between blinks.
- if elapsed>=BLINK_FADE and not film.props.street_body:
+ var opacity=smoothstep(0.,VISION_FADE,minf(elapsed,VISION_DURATION-elapsed))
+ var scale_factor=lerpf(.55,1.05,elapsed/VISION_DURATION)
+ lens.material.set_shader_parameter("vision",Vector2(opacity,scale_factor) if elapsed<VISION_DURATION else Vector2.ZERO)
+ # Change the shop and stretcher once the silhouette fully covers the scene.
+ if elapsed>=VISION_FADE and not film.props.street_body:
   district.store.spoil_eggs()
   # Hover upright between the rails, facing along the street toward the shop.
   var feet=Vector3(1.6,0,film.CAR.z+1.)
   feet.y=district.floor_height(feet,false)+1.5
   film.props.stand_victim(feet,Vector3.BACK)
   set_level_light(Vector3(.14,.46,.21))
- if elapsed>=SECOND_BLINK+BLINK_DURATION:egg_event_start=0.
+ if elapsed>=VISION_DURATION:egg_event_start=0.
 
 func set_level_light(tint):
  var surfaces=[winter,glazing,sky,halo,flakes_material,mist,
@@ -525,7 +535,7 @@ func update_camera(dt,blend=1.):
  var pivot=p+Vector3(0,1.51-.126*settle+bob,0)
  var sway=(1.-.74*raised)*.017*weight*sin(step_phase-.57)
  var bank=(-sway*.24-.008*lerpf(previous_turn,gait.turn,blend))*(1.-raised)
- var basis_cam=Basis.from_euler(Vector3(pitch,yaw,bank))
+ var basis_cam=Basis.from_euler(Vector3(pitch,yaw+kiosk.view_offset(yaw),bank))
  var offset=basis_cam*Vector3(.54-.064*settle+sway,.13-.085*settle,1.81-.36*settle+.047*weight)
  # Ease out for long strides, preserving the shoulder position in the
  # frame. Ignore the extra travel in the raised-light view and indoors.

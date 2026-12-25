@@ -17,19 +17,26 @@ void main(){
  float depth=texture(depth_map,coord).r;
  float inv_dist=(1.-depth)/.016+depth/180.;
  float scale=1./(1920.*px.x);
- float blur=scale*min(13.,iris*abs(inv_dist-1./focus));
+ float defocus=scale*iris*(inv_dist-1./max(.01,focus));
+ float blur=min(10.*scale,abs(defocus));
  vec3 rgb=textureLod(scene,coord,0.).rgb;
  if(blur>.65){
-  float lod=max(0.,log2(blur)-1.4);
-  vec2 stepv=px*blur;
-  vec3 accum=rgb;
-  float wt=1.;
-  vec2 dir=vec2(1.,0.);
-  for(int i=1;i<=13;i++){
+  // Same aperture and near-edge exclusion as the game's focus pass.
+  // This renderer has a conventional (non-reversed) depth buffer.
+  float lod=max(0.,log2(blur)-.82);
+  vec2 stepv=px*blur*.87;
+  float wt=mix(1.,.11,smoothstep(.86,3.8,blur));
+  vec3 accum=rgb*wt;
+  float phi=2.2*fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))));
+  vec2 dir=vec2(cos(phi),sin(phi));
+  for(int i=1;i<=23;i++){
    dir=mat2(-.73737,.67549,-.67549,-.73737)*dir;
-   vec2 uv=coord+dir*stepv*sqrt(float(i)/13.);
+   vec2 uv=coord+dir*stepv*sqrt((float(i)-.6)/23.);
+   float z=textureLod(depth_map,uv,0.).x;
+   float sample_blur=defocus+(depth-z)*(1./.016-1./180.)*iris*scale;
+   float mask=defocus<0.?smoothstep(.12,.78,-sample_blur/blur):1.;
    vec3 col=textureLod(scene,uv,lod).rgb;
-   float w=1.+2.*dot(col,col);
+   float w=(1.-.40*float(i)/23.)*mask*(1.+.58*dot(col,col));
    accum+=col*w;
    wt+=w;
   }

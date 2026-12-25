@@ -172,6 +172,7 @@ func carry(t,motion,phase=0.,turn_lag=0.,attention=Vector2(0.,-.119),raised=0.,p
    var lowered=actor.global_basis*Vector3(.165,-.985,.045).normalized()
    direction=direction.normalized().slerp(lowered,amount)
  var wall=maxf(tucked,brush)*blend
+ if w.kiosk.elapsed>=0.:w.kiosk.pose(actor)
  flashlight(palm,palm+direction,wall,point,raised*blend*(1.-wall))
  props.torch.visible=actor.visible
  beam_strength=lerpf(.425,(4.6+3.8*raised)*(1.-.68*tucked),blend)

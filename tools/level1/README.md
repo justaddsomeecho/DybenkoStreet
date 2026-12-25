@@ -48,7 +48,7 @@ The game includes [the mix](../../game/level1/mix.wav) and [the prop atlas](../.
 
 ## Rebuilding the standalone film on Linux
 
-The renderer uses Godot 4.7.2, a C compiler, libepoxy and libjpeg headers, an EGL OpenGL 4.3 context, FFmpeg with libx264 and libass, Python 3 with Pillow and NumPy, and Fontconfig with Noto Sans, Liberation Mono and Liberation Serif. Mesa llvmpipe works without a display. Allow about 2 GB of scratch space.
+The renderer uses Godot 4.8, a C compiler, libepoxy and libjpeg headers, an EGL OpenGL 4.3 context, FFmpeg with libx264 and libass, Python 3 with Pillow and NumPy, and Fontconfig with Noto Sans, Liberation Mono and Liberation Serif. Mesa llvmpipe works without a display. Allow about 2 GB of scratch space.
 
 Run from the repository root with the game’s resources imported. The check mode samples one frame per second and creates the audio and caption files in a temporary directory. The full command renders all 936 frames and replaces both MP4s at the repository root.
 

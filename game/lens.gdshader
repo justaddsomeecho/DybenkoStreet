@@ -1,7 +1,9 @@
 shader_type canvas_item;
 uniform sampler2D scene : hint_screen_texture,filter_linear_mipmap,repeat_disable;
 uniform sampler2D sanitar : source_color,filter_linear,repeat_disable;
-uniform vec2 face_blinks=vec2(0.);
+uniform sampler2D sanitar_mask : filter_linear_mipmap,repeat_disable;
+uniform sampler2D field : repeat_enable,filter_linear_mipmap;
+uniform vec2 vision=vec2(0.); // Opacity and screen heights per 1000 portrait pixels.
 uniform float exposure=1.;
 uniform float time;
 float grain(vec2 p){
@@ -27,25 +29,27 @@ void fragment(){
  vec3 over=max(rgb-.78,vec3(0.));
  rgb=min(rgb,vec3(.78))+.22*(1.-exp(-over*4.55));
  rgb+=.012*(grain(FRAGCOORD.xy+floor(time*24.)*17.)-.5);
- float blink=max(face_blinks.x,face_blinks.y);
- if(blink>0.){
-  // Use one scale for both axes so the portrait keeps its proportions.
-  float aspect=SCREEN_PIXEL_SIZE.y/SCREEN_PIXEL_SIZE.x;
-  float height=max(264.,260./aspect);
-  vec2 p=(uv-.5)*vec2(aspect,1.)*height;
-  p.y+=clamp(220.-.5*height,0.,55.);
-  float side=exp(-5.*(1.-abs(q.x)))*(1.-.55*q.y*q.y);
-  vec3 vision=vec3(.035,.46,.165)*side;
-  // Original portrait pixels. Round the crown and taper the longer jaw,
-  // fading inside the outline so the coat and backdrop stay hidden.
-  float y=min(p.y+80.,0.)/136.+max(p.y+20.,0.)/235.;
-  float mask=1.-smoothstep(.65,1.,length(vec2(p.x/129.,y)));
-  if(mask>0.){
-   vec2 st=(p+vec2(455.,320.))/vec2(853.,1280.);
-   vec3 face=texture(sanitar,st).rgb*vec3(.84,.98,.85);
-   vision=mix(vision,face*.91,mask);
-  }
-  rgb=mix(rgb,vision,blink);
+ if(vision.x>0.){
+  // Keep the portrait's proportions and the glow behind the shoulders.
+  vec2 p=(uv-.5)*vec2(SCREEN_PIXEL_SIZE.y/SCREEN_PIXEL_SIZE.x,1.)/vision.y;
+  vec2 pixel=p*1000.+vec2(455.,420.);
+  vec2 st=pixel/vec2(930.,1024.);
+  // A soft edge and a trace of scattered light on the hair and shoulders.
+  float mask=mix(textureLod(sanitar_mask,st,1.35).a,textureLod(sanitar_mask,st,4.).a,.14);
+  vec3 portrait=texture(sanitar,pixel/vec2(853.,1280.)).rgb;
+  vec3 shadow=vec3(.002,.009,.009)+portrait*vec3(.018,.051,.041);
+
+  vec2 light=p-vec2(-.024,.008);
+  float fog=texture(field,p*1.35+vec2(.31,.53+vision.y*.04)).r;
+  float rays=textureLod(field,vec2(atan(light.y,light.x)/6.283185,length(light)*.18),3.).b;
+  float haze=.27+1.02*fog+.45*rays;
+  float halo=exp(-dot(light,light)*5.5)*haze;
+  float core=exp(-dot(light,light)*14.)*haze;
+  vec3 glow=vec3(.018,.64,.41)*halo+vec3(.22,.91,.58)*core;
+  // Let the lower coat disappear into darkness above the printed caption.
+  vec3 apparition=mix(glow,shadow,mask)*(1.-smoothstep(.21,.59,p.y));
+  apparition+=.035*(grain(FRAGCOORD.xy+floor(time*24.)*17.)-.5);
+  rgb=mix(rgb,apparition,vision.x);
  }
  COLOR=vec4(rgb*exposure,1.);
 }

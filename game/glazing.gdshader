@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, fog_disabled;
 uniform vec3 level_light=vec3(1.);
+uniform bool shop_closed=false;
 uniform sampler2D field : repeat_enable,filter_linear_mipmap;
 uniform vec2 lens_blur;
 uniform vec3 torch_origin;
@@ -12,7 +13,7 @@ void vertex(){
  n=normalize(MODEL_NORMAL_MATRIX*NORMAL);
 }
 void fragment(){
- // 0 is display-case glass. Exterior panes carry a band of frozen
+ // -1 is the door glass, 0 is display-case glass. Exterior panes carry a band of frozen
  // condensation at the gasket and narrow runs of melt water.
  vec3 v=normalize(CAMERA_POSITION_WORLD-world);
  vec3 normal=normalize(n);
@@ -22,7 +23,8 @@ void fragment(){
  vec4 dust=texture(field,st*1.63);
  vec2 side=min(UV,1.-UV);
  float inset=min(side.x,side.y);
- float clear=UV2.x<.5?1.:0.;
+ bool frosted=shop_closed && UV2.x<-.5;
+ float clear=UV2.x<.5 && !frosted?1.:0.;
  float cold=UV2.x>1.5?.6:1.;
  float ice=(1.-smoothstep(.005,.086,inset+.057*(dust.g-.5)+.086*(dust.a-.5)))*cold*(1.-clear);
  float drops=smoothstep(.57,.848,run.g+.31*(dust.g-.5));
@@ -38,6 +40,11 @@ void fragment(){
  glass+=vec3(.13,.185,.21)*drops*(1.-clear);
  glass=mix(glass,vec3(.443,.51,.51)*(.37+.96*dust.r),ice);
  float opacity=.154+.406*grazing+.109*drops+.51*ice;
+ if(frosted){
+  float frost=smoothstep(.25,.85,dust.r+.18*run.b-.08);
+  glass=mix(glass,vec3(.17,.24,.25),.38*frost);
+  opacity+=.23+.24*frost;
+ }
  if(clear>.5){
    glass=vec3(.254,.388,.411)+.246*smoothstep(.978,1.,abs(sin(sky.x*8.15+sky.y*5.8)));
    opacity=.085+.25*grazing+.047*drops;

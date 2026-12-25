@@ -44,6 +44,14 @@ func prepare(w):
  material.set_shader_parameter("torch_depth",viewport.get_texture())
  material.set_shader_parameter("torch_projection",.5/tan(deg_to_rad(FOV)*.5))
 
+func release_branch(branch):
+ # These proxies share their source meshes in the flashlight's separate viewport.
+ for i in range(moving.size()-1,-1,-1):
+  if branch.is_ancestor_of(moving[i][0]):
+   moving[i][1].hide()
+   moving[i][1].queue_free()
+   moving.remove_at(i)
+
 func update(film):
  if not viewport:return
  if film.beam_strength<.01 or film.beam.length_squared()<.5:

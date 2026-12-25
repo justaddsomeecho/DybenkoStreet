@@ -1,6 +1,7 @@
 """Generate the Cyrillic enamel signs, shelf cards and package print. Run at repo root."""
 from PIL import Image, ImageDraw, ImageFont
 from pathlib import Path
+from food_labels import package
 
 atlas = Image.new("RGB", (2048, 2304))
 ivory, red, teal = "#fff1c7", "#a5261c", "#145250"
@@ -14,14 +15,10 @@ def text(x, y, label, size, color, width=460):
 
 departments = ["КОЛБАСЫ", "МОЛОКО", "ХЛЕБ", "С О К И", "КАССА", "БАКАЛЕЯ",
                "КОНСЕРВЫ", "ЧАЙ • КОФЕ", "НЕ ТРОГАТЬ!", "ВЫХОД", "ГАСТРОНОМ № 17", "ВХОД",
-               "МЯСО", "СЫРЫ", "САХАР", "КРУПЫ"]
-foods = ["МУКА", "РИС", "ЧАЙ", "КОФЕ", "СОЛЬ", "ГРЕЧА", "КАКАО", "САХАР",
-         "ГОРОШЕК", "ШПРОТЫ", "ТОМАТ", "МОЛОКО", "КЕФИР", "МАНКА", "СОК", "ПЕЧЕНЬЕ"]
+               "ЯЙЦО", "СЫРЫ", "САХАР", "КРУПЫ"]
 for i in range(32):
     bg, ink = (red, ivory) if i in (0, 4, 10, 12) else (teal, ivory)
     if i in (2, 3, 8, 13): bg, ink = ivory, red
-    if i >= 16:
-        bg = ["#b94b28", "#e0b054", "#275850", "#754433", "#4385a1", "#945035", "#583324", "#5080a1"][i%8]
     panel = Image.new("RGB", (512, 256), bg)
     draw = ImageDraw.Draw(panel)
     draw.rectangle((10, 10, 501, 245), outline=ink, width=5)
@@ -31,11 +28,7 @@ for i in range(32):
             for y in [24, 232]:
                 draw.ellipse((x-4,y-4,x+4,y+4), "#735338")
     else:
-        draw.rectangle((12, 72, 500, 186), ivory)
-        text(256, 122, foods[i-16], 95, bg)
-        text(256, 39, "•    Г О С Т    •", 32, ivory)
-        text(256, 211, "ЛЕНИНГРАД   •   1988", 28, ivory)
-        if i in (17,23,29): draw.line((28,56,480,56),ivory,4)
+        panel = package(i-16)
     atlas.paste(panel,(i%4*512,i//4*256))
 # A second half-row of compact price slips for the shelf edges.
 for i, price in enumerate(["18","32","46","85","96","1–20","2–10","3–40"]):

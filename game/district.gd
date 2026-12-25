@@ -407,13 +407,18 @@ func storefront(bread):
  b.box(Vector3(0,4.32,2.59),Vector3(9.97,.073,.28),snow,3)
  b.signboard(Vector3(8.92,2.89,2.9),2.71,.41,1,.28)
  b.signboard(Vector3(10.55,2.9,2.9),.43,.41,13,.28)
+ var canopy=w.halos if bread else B.new(w.halo)
  for x in [-6.,3.1]:
   var pos=b.transform*Vector3(x,2.81,2.08)
   var c=amber if bread else cyan
   var broken=not bread and x>0
-  b.box(Vector3(x,2.91,2.08),Vector3(1.44,.115,.26),c,0,-1.2 if broken else 1.25)
+  b.box(Vector3(x,2.91,2.08),Vector3(1.44,.115,.26),c,0 if bread else 145,-1.2 if broken else 1.25)
+  if not bread:store.canopy_lamps.append(w.lamps.size())
   w.lamp(pos,c,1.91,7.,broken)
-  w.glow(pos,c,3.8,-1. if broken else .85)
+  w.glow(pos,c,3.8,-1. if broken else .85,false,canopy)
+ if not bread:
+  store.canopy_glow=canopy.finish(w,"Гастроном • lamp halos")
+  store.canopy_glow.extra_cull_margin=6
  b.pop()
 func wire(a,d,sag,r=.013):
  var last=a

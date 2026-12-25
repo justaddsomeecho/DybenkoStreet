@@ -25,21 +25,22 @@ static void context(void) {
 }
 
 typedef struct {
-    GLuint vao;
+    GLuint vao, albedo;
     int effect, indices, dynamic, skinned;
 } Surface;
 typedef struct {
-    float view[12], shadow[12], fov, focus, iris, exposure;
-    float eye[3], walker[3], mouth[3], direction[3], key[3], tint[3], lamp[3], beam[3];
+    float view[12], shadow[12], fov, focus, iris, exposure, blink;
+    float eye[3], walker[3], mouth[3], direction[3], key[3], tint[3], lamp[3], beam[3], soles[12], limbs[42], gaze[2], expression[3], face_up[3], face_right[3];
 } Shot;
 static FILE *reel;
 static int width, height, ns, lamps;
 static float points[128], watts[128], clearing[4], paths[12][4];
-static GLuint program[9], shadowTarget, renderTarget, resultTarget, color, depth, blank;
+static GLuint program[10], shadowTarget, renderTarget, resultTarget, color, depth, depthRead, blank;
 static Surface *surfaces;
 static float *models;
 static int joint_count;
-static float joints[32][12];
+static float joints[128][12];
+static GLuint portrait;
 static unsigned char *pixels;
 static double now(void) {
     struct timespec t;
@@ -111,6 +112,12 @@ static GLuint link_shader(int id) {
         glUniform1i(U(textures[i]), i);
     glUniform1i(U("castmap"), 8);
     glUniform1i(U("grocery_print"), 9);
+    glUniform1i(U("coat_map"), 10);
+    glUniform1i(U("tailoring"), 11);
+    glUniform1i(U("relief"), 12);
+    glUniform1i(U("district_print"), 13);
+    glUniform1i(U("eyes"), 14);
+    glUniform1i(U("collar"), 15);
     glUniform4fv(U("lamps"), 32, points);
     glUniform4fv(U("energy"), 32, watts);
     glUniform4fv(U("paths"), 12, paths[0]);
@@ -149,10 +156,18 @@ static void geometry(Surface *s) {
     s->effect = number();
     s->dynamic = s->effect & 8;
     s->skinned = (s->effect & 16) != 0;
+    if (s->effect & 32) {
+        int w = number(), h = number(), c = number();
+        size_t bytes = (size_t)w * h * c;
+        void *pixels = malloc(bytes);
+        get(pixels, bytes);
+        s->albedo = texture(1, w, h, GL_RGBA8, GL_RGBA, pixels);
+        free(pixels);
+    }
     s->effect %= 8;
     int n = number();
     s->indices = number();
-    if (s->effect < 0 || s->effect > 5 || n > 5000000 || n <= 0)
+    if (s->effect < 0 || s->effect > 6 || n > 5000000 || n <= 0)
         abort();
     GLuint buffers[2];
     glGenBuffers(2, buffers);
@@ -202,13 +217,14 @@ static void init(void) {
     get(watts, sizeof watts);
     get(clearing, sizeof clearing);
     get(paths, sizeof paths);
-    const int units[] = {0, 1, 2, 9, 3};
-    for (int i = 0; i < 5; i++) {
+    const int units[] = {0, 1, 2, 9, 10, 11, 12, 13, 14, 15, 3};
+    for (size_t i = 0; i < sizeof units / sizeof units[0]; i++) {
         int w = number(), h = number(), c = number();
         size_t bytes = (size_t)w * h * c;
         unsigned char *data = malloc(bytes);
         get(data, bytes);
-        texture(units[i], w, h, c == 2 ? GL_RG8 : GL_RGBA8, c == 2 ? GL_RG : GL_RGBA, data);
+        GLuint map = texture(units[i], w, h, c == 2 ? GL_RG8 : GL_RGBA8, c == 2 ? GL_RG : GL_RGBA, data);
+        if (units[i] == 1) portrait = map;
         free(data);
     }
     FILE *cards = fopen("cards.rgb", "rb");
@@ -227,16 +243,19 @@ static void init(void) {
     }
     ns = number();
     joint_count = number();
-    if (joint_count < 1 || joint_count > 32)
+    if (joint_count < 1 || joint_count > 128)
         abort();
     surfaces = calloc(ns, sizeof(Surface));
     models = calloc(ns, 12 * sizeof(float));
     for (int i = 0; i < ns; i++)
         geometry(surfaces + i);
-    for (int i = 0; i < 9; i++)
+    for (int i = 0; i < 10; i++)
         program[i] = link_shader(i);
     color = texture(5, width, height, GL_RGBA8, GL_RGBA, NULL);
     depth = texture(6, width, height, GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, NULL);
+    // The light sprites sample the opaque depth before the final lens
+    // pass. Keep a separate image to avoid a framebuffer feedback loop.
+    depthRead = texture(6, width, height, GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, NULL);
     renderTarget = target(color, depth);
     resultTarget = target(texture(7, width, height, GL_RGBA8, GL_RGBA, NULL), 0);
     GLuint castmap = texture(8, 2048, 2048, GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, NULL);
@@ -269,7 +288,7 @@ static void draw(int frame, const Shot *s) {
                       2 * a * b / (a - b), 0};
     // Render a depth map for the cast and the props under the key light.
     {
-        GLuint p = program[8];
+        GLuint p = program[9];
         glUseProgram(p);
         glBindFramebuffer(GL_FRAMEBUFFER, shadowTarget);
         glViewport(0, 0, 2048, 2048);
@@ -297,10 +316,10 @@ static void draw(int frame, const Shot *s) {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     // The sky comes first, then the sorted scene materials, then the lens pass.
     int k = 0;
-    for (int i = -1; i < 8; i++) {
-        if (i == 6)
+    for (int i = -1; i < 9; i++) {
+        if (i == 7)
             continue;
-        GLuint p = program[i == -1 ? 6 : i];
+        GLuint p = program[i == -1 ? 7 : i];
         glUseProgram(p);
         glUniform1f(U("TIME"), t);
         glUniform1f(U("time"), t);
@@ -318,7 +337,7 @@ static void draw(int frame, const Shot *s) {
         }
         glUniform3fv(U("torch_origin"), 1, s->lamp);
         glUniform3fv(U("torch_beam"), 1, s->beam);
-        if (i == 7) {
+        if (i == 8) {
             glDisable(GL_DEPTH_TEST);
             glDisable(GL_BLEND);
             glBindFramebuffer(GL_FRAMEBUFFER, resultTarget);
@@ -333,18 +352,32 @@ static void draw(int frame, const Shot *s) {
         }
         glUniform4fv(U("clearing"), 1, clearing);
         glUniform3fv(U("walker"), 1, s->walker);
+        glUniform3fv(U("soles"), 4, s->soles);
+        glUniform3fv(U("limbs"), 14, s->limbs);
         glUniform3fv(U("mouth"), 1, s->mouth);
         glUniform3fv(U("direction"), 1, s->direction);
         glUniform3fv(U("key_position"), 1, s->key);
         glUniform3fv(U("key_tint"), 1, s->tint);
+        glUniform1f(U("blink"), s->blink);
+        glUniform2fv(U("gaze"), 1, s->gaze);
+        glUniform3fv(U("expression"), 1, s->expression);
+        glUniform3fv(U("face_up"), 1, s->face_up);
+        glUniform3fv(U("face_right"), 1, s->face_right);
         glUniform1f(U("buzz"), .99f + .01f * sinf(t * 46.f));
         if (i == 1) {
             glDepthMask(GL_FALSE);
             glEnable(GL_BLEND);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         }
-        if (i == 4)
+        if (i == 5) {
+            glCopyImageSubData(depth, GL_TEXTURE_2D, 0, 0, 0, 0,
+                               depthRead, GL_TEXTURE_2D, 0, 0, 0, 0,
+                               width, height, 1);
+            glDisable(GL_DEPTH_TEST);
             glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+        }
+        if (i == 6)
+            glEnable(GL_DEPTH_TEST);
         GLint skin = U("skinned");
         if (i == 0)
             glUniformMatrix4x3fv(U("joints"), joint_count, GL_FALSE, joints[0]);
@@ -354,8 +387,12 @@ static void draw(int frame, const Shot *s) {
             if (models[k * 12 + 10] < -900)
                 continue;
             matrix(model, models + k * 12);
-            if (i == 0)
+            if (i == 0) {
                 glUniform1i(skin, obj->skinned);
+                glUniform1i(U("officer"), obj->albedo != 0);
+                glActiveTexture(GL_TEXTURE1);
+                glBindTexture(GL_TEXTURE_2D, obj->albedo ? obj->albedo : portrait);
+            }
             glBindVertexArray(obj->vao);
             glDrawElements(GL_TRIANGLES, obj->indices, GL_UNSIGNED_INT, 0);
         }

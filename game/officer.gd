@@ -1,6 +1,6 @@
 extends Node3D
 const Gait=preload("res://locomotion.gd")
-const MODEL=preload("res://art/Ment-MP2-v11.glb")
+const MODEL=preload("res://art/Ment-MP2-v12.glb")
 # glTF faces +Z. Use the same forward (-Z) and up (+Y) for every IK pivot.
 const FACING=Basis(Vector3.LEFT,Vector3.UP,Vector3.FORWARD)
 var model
@@ -70,7 +70,7 @@ func make(mat):
     pos=track
   clips[title]=[clip,rotations,pos]
  for mesh in model.find_children("*","MeshInstance3D"):
-  # The v11 fitting keys all have weight 1 in the glTF mesh defaults.
+  # The fitting keys all have weight 1 in the glTF mesh defaults.
   for shape in mesh.mesh.get_blend_shape_count():mesh.set_blend_shape_value(shape,1.)
   mesh.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
   if mesh.name.begins_with("24_shoes"):

@@ -6,6 +6,10 @@ var paving=[preload("res://art/heel0.wav"),preload("res://art/heel1.wav"),preloa
 var footsteps=[]
 var current_step=0
 var wind=AudioStreamPlayer.new()
+var heartbeat=AudioStreamPlayer.new()
+var heartbeat_tick=-1.
+var heartbeat_cursor=0.
+var latency=0.
 var grocery_line=AudioStreamPlayer.new()
 var sanitar_laugh=AudioStreamPlayer.new()
 var street_reaction=AudioStreamPlayer.new()
@@ -26,6 +30,9 @@ func _ready():
  wind.stream=preload("res://art/wind.wav")
  wind.volume_db=-18
  add_child(wind)
+ heartbeat.stream=preload("res://art/heartbeat.wav")
+ heartbeat.volume_db=-1.5
+ add_child(heartbeat)
  sanitar_laugh.stream=preload("res://art/laugh+reverb.mp3")
  add_child(sanitar_laugh)
  grocery_line.stream=preload("res://art/grocery_entry.wav")
@@ -70,9 +77,26 @@ func begin():
  wind.play()
  hum.play()
  create_tween().tween_property(wind,"volume_db",-18.,.55)
+func start_heartbeat(t):
+ heartbeat_tick=t
+ heartbeat_cursor=0.
+ heartbeat.pitch_scale=50./75.
+ latency=AudioServer.get_output_latency()
+ heartbeat.play()
+
+func heartbeat_time(t,distance):
+ # The source loop is 75 BPM. Change speed without restarting a beat.
+ var bpm=lerpf(110.,50.,smoothstep(2.,16.,distance))
+ heartbeat_cursor+=(t-heartbeat_tick)*heartbeat.pitch_scale
+ heartbeat_tick=t
+ heartbeat.pitch_scale=bpm/75.
+ if AudioServer.get_driver_name()=="Dummy":return heartbeat_cursor
+ # The mixer reports source seconds, while latency is in wall seconds.
+ return heartbeat.get_playback_position()+(AudioServer.get_time_since_last_mix()-latency)*heartbeat.pitch_scale
+
 func advance(p,t,buzz):
  if AudioServer.get_driver_name()=="Dummy":return
- var indoors=smoothstep(13.45,16.3,p.x) if p.z>27.6 and p.z<48.3 else 0.
+ var indoors=smoothstep(13.45,16.3,p.x) if get_parent().district.indoors(p) else 0.
  if t>.55:wind.volume_db=-18.-16.*indoors
  motor.volume_db=-10.-13.*indoors
  hum.volume_db=(-24 if buzz>.5 else -47)-9.*indoors
@@ -90,4 +114,4 @@ func land(on_snow,speed):
  heel.play()
 
 func silence():
- for source in [wind,hum,bell,motor,grocery_line,sanitar_laugh,street_reaction,kiosk_knock,kiosk_reply]+footsteps:source.stop()
+ for source in [wind,heartbeat,hum,bell,motor,grocery_line,sanitar_laugh,street_reaction,kiosk_knock,kiosk_reply]+footsteps:source.stop()

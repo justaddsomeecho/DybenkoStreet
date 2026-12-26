@@ -2,7 +2,7 @@ extends SceneTree
 # Move the actual character through the open shop with ordinary WASD input.
 var w
 var failed=false
-var visions=0
+var controller="--controller" in OS.get_cmdline_user_args()
 var continuous=true
 var frame=Transform3D(Basis(Vector3.UP,-PI/2),Vector3(14.23,0,38.44))
 
@@ -20,18 +20,114 @@ func key(down):
  Input.parse_input_event(e)
  Input.flush_buffered_events()
 
+func interact(pad,echo=false):
+ var e
+ if pad:
+  e=InputEventJoypadButton.new()
+  e.button_index=JOY_BUTTON_A
+ else:
+  e=InputEventKey.new()
+  e.physical_keycode=KEY_F
+  e.echo=echo
+ for down in [true,false]:
+  e.pressed=down
+  Input.parse_input_event(e.duplicate())
+  Input.flush_buffered_events()
+
+func axis(index,value):
+ var event=InputEventJoypadMotion.new()
+ event.axis=index
+ event.axis_value=value
+ Input.parse_input_event(event)
+ Input.flush_buffered_events()
+
 func check_targets():
  var store=w.district.store
- var origin=frame*Vector3(-5.4,1.35,-5.64)
- var near=frame*Vector3(-5.4,.02,-5.32)
- for target in [Vector3(-5.5,1.26,-7.62),Vector3(-8.46,1.26,-7.62),Vector3(-6.98,2.25,-7.58),Vector3(-6.98,1.28,-7.54)]:
-  var dir=origin.direction_to(frame*target)
-  check(store.beam_on_eggs(near,origin,dir),"Flashlight reaches egg display "+str(target))
- var far=frame*Vector3(-5.4,.02,-4.1)
- check(not store.beam_on_eggs(far,far+Vector3.UP*1.25,Vector3.RIGHT),"Out of range")
- check(not store.beam_on_eggs(near,origin,Vector3.LEFT),"Pointing away")
- var blocked=frame*Vector3(-6.12,1.28,-4.92)
- check(not store.beam_on_eggs(frame*Vector3(-5.79,.02,-4.67),blocked,blocked.direction_to(frame*Vector3(-8.46,1.28,-7.62))),"Next aisle blocks the beam")
+ for x in [-5.5,-8.46,-6.98]:
+  check(store.can_inspect_eggs(frame*Vector3(x,.02,-6.64)),"Within reach of egg display "+str(x))
+ for pos in [Vector3(-5.4,.02,-5.32),Vector3(-4.4,.02,-6.64),Vector3(-6.98,.02,-8.3)]:
+  check(not store.can_inspect_eggs(frame*pos),"Outside the front of the counter "+str(pos))
+
+func capture(label):
+ var shots=OS.get_environment("DYB_SHOTS")
+ if shots!="" and DisplayServer.get_name()!="headless":
+  RenderingServer.force_draw()
+  RenderingServer.force_draw()
+  assert(root.get_texture().get_image().save_png(shots+"/"+label+".png")==OK)
+
+func inspect_eggs():
+ var prompt=w.interaction
+ var normal=w.winter.get_shader_parameter("level_light")
+ # Aim directly into a tray. The former automatic trigger must stay inactive.
+ w.film.light_origin=frame*Vector3(-5.4,1.35,-6.64)
+ w.film.beam=w.film.light_origin.direction_to(frame*Vector3(-5.5,1.26,-7.62))
+ w.film.beam_strength=8.4
+ w.update_egg_event()
+ interact(false,true)
+ check(w.egg_event_start<0. and not w.audio.sanitar_laugh.playing and not w.film.props.street_body,"Approach, direct beam and key repeat leave the vision inactive")
+ check(prompt.visible and prompt.text=="[ F ]  Осмотреть яйца","Keyboard egg prompt")
+ if controller:
+  axis(JOY_AXIS_RIGHT_X,.35)
+  axis(JOY_AXIS_RIGHT_X,0.)
+  await physics_frame
+  check(prompt.visible and prompt.text=="[ A ]  Осмотреть яйца","Controller egg prompt")
+ capture("egg-prompt")
+ w.film.beam_strength=0.
+ key(true)
+ interact(controller)
+ var pickup=w.pickup
+ check(pickup.active and not prompt.visible and not w.kiosk.active,"Start the pickup without a beam using "+("A" if controller else "F"))
+ var motion=InputEventMouseMotion.new()
+ motion.screen_relative=Vector2(12,0)
+ w._input(motion)
+ interact(not controller)
+ var contact=false
+ var carried=false
+ for i in 150:
+  if not pickup.active:break
+  await physics_frame
+  var frame_time=pickup.elapsed*30.+1.
+  if absf(frame_time-14.)<.01:capture("egg-reach")
+  if absf(frame_time-20.)<.01:
+   var palm=w.officer.hands[1][0].to_global(pickup.GRIP)
+   contact=palm.distance_to(pickup.home.origin)<.005 and pickup.egg.visible
+   capture("egg-grasp")
+  if absf(frame_time-28.)<.01:
+   var palm=w.officer.hands[1][0].to_global(pickup.GRIP)
+   carried=pickup.egg.visible and pickup.egg.global_position.distance_to(palm)<.002 and palm.distance_to(pickup.home.origin)>.12
+   capture("egg-carry")
+ key(false)
+ check(contact and carried,"The glove reaches the tray and carries the same egg away")
+ check(pickup.waiting and pickup.egg.visible and not prompt.visible,"Mikhail holds the egg while waiting for a look input")
+ interact(controller)
+ axis(JOY_AXIS_LEFT_X,-.65)
+ axis(JOY_AXIS_RIGHT_Y,.09)
+ w._input(InputEventMouseMotion.new())
+ var start=w.player.position
+ for i in 12:await physics_frame
+ axis(JOY_AXIS_LEFT_X,0.)
+ axis(JOY_AXIS_RIGHT_Y,0.)
+ for i in 18:await physics_frame
+ check(w.player.position.distance_to(start)>.05 and w.egg_event_start<0. and not w.audio.sanitar_laugh.playing,"Walking, stick drift, zero mouse motion and repeat presses leave the vision pending")
+ check(w.winter.get_shader_parameter("level_light")==normal and w.district.store.fresh_eggs.visible,"Lighting and other eggs stay unchanged until the first fade finishes")
+ key(true)
+ var yaw=w.yaw
+ if controller:
+  axis(JOY_AXIS_RIGHT_X,.65)
+  await physics_frame
+  axis(JOY_AXIS_RIGHT_X,0.)
+ elif DisplayServer.get_name()=="headless":
+  # The headless display cannot capture the mouse. Test the same look path.
+  w.rotate_view(motion.screen_relative*Vector2(.0024,.0022))
+ else:
+  w._input(motion)
+ check(w.egg_event_start>0. and w.yaw!=yaw,"Start the vision on camera movement with "+("right stick" if controller else "mouse"))
+ if w.egg_event_start>0.:await check_vision_controls()
+ key(false)
+ capture("egg-green")
+ check(w.film.props.torch.visible and w.inspection==0. and w.speed<.01 and w.pickup.elapsed<0.,"Mikhail returns to flashlight idle after the vision")
+ interact(not controller)
+ check(w.egg_event_start==0. and not prompt.visible and not w.audio.sanitar_laugh.playing,"No second inspection or laugh")
 
 func check_scene_change():
  var lens=w.lens.material
@@ -39,20 +135,20 @@ func check_scene_change():
  var props=w.film.props
  var store=w.district.store
  check(props.stretcher.visible and not props.stretcher.is_ancestor_of(props.victim) and props.street_body!=null,"Orderly moves as the silhouette reaches full opacity")
- for mat in [w.winter,w.halo,w.sky,w.glazing,w.flakes_material,w.mist]:
-  var tint=mat.get_shader_parameter("level_light")
-  if tint==null or tint.y<=maxf(tint.x,tint.z):check(false,"Green lighting on "+mat.shader.resource_path)
+ var surfaces=[w.winter,w.halo,w.sky,w.glazing,w.flakes_material,w.mist]+w.officer.materials.values()
+ check(surfaces.all(func(mat):return mat.get_shader_parameter("level_light")==Vector3(.14,.46,.21)),"Green lighting on the scene and officer 100 ms after inspection")
+ check(w.pickup.egg==null and w.pickup.elapsed<0. and store.pickup_eggs.all(func(egg):return not egg.visible),"The held egg and grab pose clear under the silhouette")
  var eggs=store.rotten_eggs.multimesh
  check(not store.fresh_eggs.visible and store.rotten_eggs.visible and eggs.mesh==props.shelf_egg and eggs.instance_count==2910,"Pocket egg in every tray")
 
 func check_vision_controls():
- # W is already held on approach. Try changing view, pace and aim as well.
- visions+=1
+ # W is held. Try changing view, pace and aim as well.
  var started=w.egg_event_start
  var laugh=w.audio.sanitar_laugh
  check(laugh.playing and laugh.stream.resource_path=="res://art/laugh+reverb.mp3" and not laugh.stream.loop,"Non-looping laugh starts with the silhouette")
  # Stop the sample early so a second trigger is observable at fixed FPS.
  laugh.stop()
+ interact(not controller)
  var previous=Vector2.ZERO
  var full_frames=0
  var start=w.player.position
@@ -82,6 +178,7 @@ func check_vision_controls():
   var lens=w.lens.material
   var vision=lens.get_shader_parameter("vision")
   var elapsed=w.timer-started
+  if i==60:capture("egg-vision")
   if i==0 and (vision.x>.01 or vision.y>.6):continuous=false
   if i>0 and (vision.y<=previous.y or vision.y-previous.y>.01 or absf(vision.x-previous.x)>.25):continuous=false
   if elapsed>=.099 and elapsed<=1.901:
@@ -101,6 +198,7 @@ func check_vision_controls():
 func check_street_body():
  var props=w.film.props
  var store=w.district.store
+ var pharmacy=w.district.dispensary
  var lights=w.energy.duplicate()
  var meshes=[]
  for child in store.interior.find_children("*","MeshInstance3D",true,false):
@@ -144,8 +242,10 @@ func check_street_body():
  w.update_egg_event()
  check(body.visible and not voice.playing,"No reaction when looking away or with the beam off")
  check(not store.closed and store.canopy_glow.visible and w.energy==lights and store.rotten_eggs.visible,"Misses leave the shop open and lit with rotten eggs")
+ check(not pharmacy.opened and not w.vrach,"Vision and missed beams leave the pharmacy closed")
  w.film.beam_strength=8.4
  w.update_egg_event()
+ check(pharmacy.opened and w.vrach,"A direct hit opens the pharmacy and brings in Vrach")
  check(not body.visible and not props.victim.is_visible_in_tree() and not props.exhibit.is_visible_in_tree(),"Direct hit at 3 m removes body and specimen together")
  check(space.intersect_ray(ray).is_empty(),"No invisible obstruction left on the road")
  check(not voice.playing and w.winter.get_shader_parameter("level_light")==Vector3.ONE,"Lighting resets immediately before Mikhail speaks")
@@ -165,11 +265,14 @@ func check_street_body():
  for lateral in [-.58,0.,.58]:
   var start=Vector3(12.55,.045,store.DOOR_Z+lateral)
   check(w.player.test_move(Transform3D(Basis.IDENTITY,start),Vector3.RIGHT*1.9),"Closed doors block entry at "+str(lateral))
+ for lateral in [-.58,0.,.58]:
+  var start=Vector3(12.45,.025,pharmacy.DOOR_Z+lateral)
+  check(not w.player.test_move(Transform3D(Basis.IDENTITY,start),Vector3.RIGHT*2.1),"Open pharmacy clears the entrance at "+str(lateral))
  check(store.canopy_lamps.size()==2 and not store.canopy_glow.visible and not w.audio.hum.playing,"Both canopy lights, halos and lamp hum switch off")
  for i in store.canopy_lamps:lights[i]=Vector4.ZERO
- check(w.energy==lights and w.flakes_material.get_shader_parameter("energy")==lights,"Only the grocery lamps stop illuminating the street and snow")
+ check(w.energy==lights and w.flakes_material.get_shader_parameter("energy")==lights,"Only the grocery lamps switch off on the street and snow")
  for mat in [w.winter]+w.officer.materials.values():
-  if not mat.get_shader_parameter("shop_closed") or mat.get_shader_parameter("energy")!=lights:check(false,"Shop lighting disabled on world and officer")
+  if not mat.get_shader_parameter("shop_closed") or mat.get_shader_parameter("energy")!=lights:check(false,"Storefront lighting on world and officer")
  check(not is_instance_valid(store.interior) and trays.get_ref()==null and not meshes.is_empty() and meshes.all(func(ref):return ref.get_ref()==null),"Interior meshes and egg instances released, including flashlight copies")
 
 func walk(x,z,title):
@@ -179,14 +282,7 @@ func walk(x,z,title):
  w.yaw=atan2(-delta.x,-delta.z)
  key(true)
  var remaining=roundi(delta.length()*60./w.WALK_SPEED)
- while remaining>0:
-  await physics_frame
-  remaining-=1
-  if w.egg_event_start>0.:
-   await check_vision_controls()
-   if w.egg_event_start>0.:break
-   # The vision stopped the player. Resume the route from rest with W held.
-   remaining=roundi(w.player.position.distance_to(target)*60./w.WALK_SPEED)
+ for i in remaining:await physics_frame
  key(false)
  for i in 16:
   await physics_frame
@@ -216,11 +312,12 @@ func run():
  await walk(-2.01,-6.64,"Cheese counter")
  await walk(-2.01,-1.27,"Walk down canned foods aisle")
  await walk(-5.24,-1.27,"Front cross aisle")
- check(not w.audio.sanitar_laugh.playing,"No laugh before the egg interaction")
+ interact(false)
+ interact(true)
+ check(not w.interaction.visible and not w.audio.sanitar_laugh.playing,"F and A do nothing from the cross aisle")
  check(w.film.props.victim.visible and w.district.store.fresh_eggs.visible and w.egg_event_start<0.,"No early trigger")
  await walk(-5.24,-6.64,"Walk to egg shelves")
- check(visions==1,"One continuous silhouette")
- check(not w.audio.sanitar_laugh.playing,"Laugh does not restart")
+ await inspect_eggs()
  await walk(-8.52,-6.64,"Turn at bread rack")
  check(w.lens.material.get_shader_parameter("vision")==Vector2.ZERO,"Silhouette clears and restores the shop view")
  check(w.winter.get_shader_parameter("torch_beam").is_equal_approx(w.film.beam*w.film.beam_strength) and w.film.beam_strength>0.,"Live flashlight remains on")
@@ -236,7 +333,7 @@ func run():
  check(not line.playing,"One remark per playthrough")
  var tint=w.winter.get_shader_parameter("level_light")
  check(tint!=null and tint.y>maxf(tint.x,tint.z) and tint.y<1.,"Dim green light persists")
- check(visions==1 and w.egg_event_start==0. and not w.audio.sanitar_laugh.playing,"No repeat vision or laugh on return")
+ check(w.egg_event_start==0. and not w.audio.sanitar_laugh.playing,"No repeat vision or laugh on return")
  await check_street_body()
  w.audio.silence()
  w.queue_free()

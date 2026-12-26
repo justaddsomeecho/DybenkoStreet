@@ -10,7 +10,8 @@ var cues=JSON.parse_string(FileAccess.get_file_as_string("res://level1/cues.json
 var cue=-1
 var film
 var lens
-var focus_pass=MeshInstance3D.new()
+var focus_pass:MeshInstance3D
+var briefing=true
 var started=false
 var latency=0.
 var has_audio=AudioServer.get_driver_name()!="Dummy"
@@ -21,9 +22,19 @@ func start(director,post):
  lens=post
  mouse_filter=Control.MOUSE_FILTER_IGNORE
  set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
- sound.stream=MIX
+ briefing=film==film.w.film
+ sound.stream=MIX if briefing else film.MIX
+ if not briefing:cues=JSON.parse_string(FileAccess.get_file_as_string(film.CAPTIONS))
  sound.volume_db=-1.5
  add_child(sound)
+ focus_pass=film.w.cam.get_node_or_null("Surface reflections")
+ if not focus_pass:make_focus_pass()
+ film.w.cam.near=.016
+ film.w.cam.far=180.
+ display(0.)
+
+func make_focus_pass():
+ focus_pass=MeshInstance3D.new()
  focus_pass.name="Focus pull"
  focus_pass.mesh=QuadMesh.new()
  focus_pass.mesh.size=Vector2(2,2)
@@ -34,9 +45,6 @@ func start(director,post):
  focus_pass.material_override.set_shader_parameter("field",preload("res://art/noise.png"))
  focus_pass.material_override.render_priority=-127
  film.w.cam.add_child(focus_pass)
- film.w.cam.near=.016
- film.w.cam.far=180.
- display(0.)
 
 func advance(dt):
  if not started:
@@ -62,13 +70,14 @@ func display(t):
  w.cam.fov=rad_to_deg(2.*atan(tan(deg_to_rad(w.cam.fov)*.5)*maxf(1.,ASPECT/ratio)))
  w.winter.set_shader_parameter("key_position",film.key)
  w.winter.set_shader_parameter("key_tint",film.tint)
+ if not briefing:film.actor.lighting(w.winter)
  focus_pass.material_override.set_shader_parameter("focus",film.focus)
  focus_pass.material_override.set_shader_parameter("iris",film.iris)
  var blur=Vector2(film.iris,film.iris/maxf(.01,film.focus))
  w.halo.set_shader_parameter("lens_blur",blur)
  w.glazing.set_shader_parameter("lens_blur",blur)
  lens.set_shader_parameter("exposure",film.exposure)
- fade=1.-smoothstep(0.,.6667,t)+smoothstep(38.1667,38.9167,t)
+ fade=1.-smoothstep(0.,.6667,t)+smoothstep(film.DURATION-.8333,film.DURATION-.0833,t)
  cue=-1
  for i in cues.size():
   if t>=cues[i][0] and t<cues[i][1]:
@@ -105,10 +114,18 @@ func reveal(value):
 
 func line(text,point,px,alpha,bold=false):
  var font=ThemeDB.fallback_font
- var ink=Color(.97,.945,.88,alpha)
+ var ink=Color(Color.WHITE,alpha)
  draw_string_outline(font,point,text,HORIZONTAL_ALIGNMENT_LEFT,-1,px,4,Color(0,0,0,.68*alpha))
  if bold:draw_string_outline(font,point,text,HORIZONTAL_ALIGNMENT_LEFT,-1,px,1,ink)
  draw_string(font,point,text,HORIZONTAL_ALIGNMENT_LEFT,-1,px,ink)
+
+func title(start_time,end_time,name_text,detail,y=562):
+ if clock<start_time or clock>=end_time:return
+ var dt=clock-start_time
+ var alpha=1.-smoothstep(-.32,0.,clock-end_time)
+ var pos=Vector2(125,y)
+ line(name_text,pos+Vector2(-2,68),57,alpha*smoothstep(.08,.4,dt),true)
+ line(detail,pos+Vector2(0,117),27,alpha*smoothstep(.26,.59,dt))
 
 func _draw():
  if film!=null and size.x>0. and size.y>0.:
@@ -120,16 +137,12 @@ func _draw():
   draw_rect(Rect2(Vector2(size.x-gap.x,0),Vector2(gap.x,size.y)),Color.BLACK)
   var scale_factor=rect.x/1920.
   draw_set_transform(gap,0,Vector2.ONE*scale_factor)
-  if clock<4.05 or (clock>=8.61 and clock<11.55):
-   var first=clock<4.05
-   var dt=clock-(.78 if first else 8.61)
-   var alpha=1.-smoothstep(-.32,0.,clock-(4.05 if first else 11.55))
-   var pos=Vector2(125,648 if first else 562)
-   var name_text=("LENINGRAD" if english else "ЛЕНИНГРАД") if first else ("MIKHAIL" if english else "МИХАИЛ")
-   var detail=("17 DECEMBER 1988  ·  02:15" if english else "17 ДЕКАБРЯ 1988  ·  02:15") if first else ("INVESTIGATOR" if english else "СЛЕДОВАТЕЛЬ")
-   draw_rect(Rect2(pos,Vector2(74,5)),Color(.77,.49,.27,alpha*smoothstep(0.,.245,dt)))
-   line(name_text,pos+Vector2(-2,68),57,alpha*smoothstep(.08,.4,dt),true)
-   line(detail,pos+Vector2(0,117),27,alpha*smoothstep(.26,.59,dt))
+  if not briefing:
+   title(.35,3.52,"OLEG" if english else "ОЛЕГ","DOCTOR" if english else "ВРАЧ")
+  elif clock<4.05:
+   title(.78,4.05,"LENINGRAD" if english else "ЛЕНИНГРАД","17 DECEMBER 1988  ·  02:15" if english else "17 ДЕКАБРЯ 1988  ·  02:15",648)
+  else:
+   title(8.61,11.55,"MIKHAIL" if english else "МИХАИЛ","INVESTIGATOR" if english else "СЛЕДОВАТЕЛЬ")
   if cue>=0:
    var entry=cues[cue]
    var text=entry[5 if english else 4]

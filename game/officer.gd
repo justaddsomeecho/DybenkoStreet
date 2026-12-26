@@ -18,6 +18,9 @@ var hands=[]
 var shoes
 var materials={}
 var light_grip
+var light_target:Marker3D
+var light_probe=PhysicsShapeQueryParameters3D.new()
+var light_reach=1.
 var file_grips=[]
 var forearm
 var leg_rest=[]
@@ -27,7 +30,30 @@ func joint(label):
  return joints[skeleton.find_bone(label)]
 
 func make(mat):
- model=MODEL.instantiate()
+ light_target=Marker3D.new()
+ light_target.name="Flashlight target"
+ add_child(light_target)
+ light_probe.shape=SphereShape3D.new()
+ light_probe.shape.radius=.075
+ light_probe.collision_mask=5
+ bind_model(MODEL,mat)
+ # Store prop offsets in the authored poses, before applying any direction or IK.
+ sample_clip("Flashlight_Grip",0.,1.)
+ var barrel=Basis(Vector3.RIGHT,deg_to_rad(-4.))
+ var center=to_local(hands[0][0].global_position)+barrel*Vector3(.00943,-.07403,-.112)
+ var inverse=Transform3D(barrel,center).affine_inverse()*global_transform.affine_inverse()
+ light_grip=inverse*hands[0][0].global_transform
+ forearm=inverse*arms[0][1].global_transform
+ sample_clip("Hold_Document",0.,1.)
+ var sheet=Basis(Vector3.RIGHT,deg_to_rad(39.))
+ for i in 2:
+  var wrist=global_transform.affine_inverse()*hands[i][0].global_transform
+  file_grips.append(Transform3D(sheet.inverse()*wrist.basis,Vector3((2*i-1)*.159,-.02065,.132)))
+ pose(0.,0.,0.)
+ sync_skin()
+
+func bind_model(scene,mat):
+ model=scene.instantiate()
  model.basis=FACING
  add_child(model)
  skeleton=model.find_children("*","Skeleton3D")[0]
@@ -76,21 +102,8 @@ func make(mat):
   if mesh.name.begins_with("24_shoes"):
    shoes=mesh
    rigid_boots()
-  if mat:shade(mesh,mat)
- # Store prop offsets in the authored poses, before applying any direction or IK.
- sample_clip("Flashlight_Grip",0.,1.)
- var barrel=Basis(Vector3.RIGHT,deg_to_rad(-4.))
- var center=to_local(hands[0][0].global_position)+barrel*Vector3(.00943,-.07403,-.112)
- var inverse=Transform3D(barrel,center).affine_inverse()*global_transform.affine_inverse()
- light_grip=inverse*hands[0][0].global_transform
- forearm=inverse*arms[0][1].global_transform
- sample_clip("Hold_Document",0.,1.)
- var sheet=Basis(Vector3.RIGHT,deg_to_rad(39.))
- for i in 2:
-  var wrist=global_transform.affine_inverse()*hands[i][0].global_transform
-  file_grips.append(Transform3D(sheet.inverse()*wrist.basis,Vector3((2*i-1)*.159,-.02065,.132)))
- pose(0.,0.,0.)
- sync_skin()
+  if mat:
+   for i in mesh.mesh.get_surface_count():shade(mesh,mat,i)
 
 func rigid_boots():
  # A hard sole cannot flex with the calf or toes during a planted step.
@@ -103,11 +116,13 @@ func rigid_boots():
     shoes.skin.set_bind_name(i,name_prefix+"ankle")
     shoes.skin.set_bind_pose(i,skeleton.get_bone_global_rest(ankle).affine_inverse())
 
-func shade(mesh,mat):
- var original=mesh.get_active_material(0)
+func shade(mesh,mat,index=0):
+ var original=mesh.get_active_material(index)
  if original.transparency!=BaseMaterial3D.TRANSPARENCY_DISABLED:return
  var tex=original.albedo_texture
- if not materials.has(tex):
+ # Vrach also has plain dyed surfaces without a texture.
+ var key=tex if tex else original
+ if not materials.has(key):
   var surface=mat.duplicate()
   surface.set_shader_parameter("officer",true)
   surface.set_shader_parameter("portrait",tex)
@@ -116,11 +131,12 @@ func shade(mesh,mat):
   if original.resource_name.contains("Black leather"):color=Color(.19,.245,.29)
   if original.resource_name.contains("Black shearling"):color=Color(.14,.14,.15)
   surface.set_shader_parameter("dye",color)
-  materials[tex]=surface
- mesh.material_override=materials[tex]
+  materials[key]=surface
+ if mesh.mesh.get_surface_count()==1:mesh.material_override=materials[key]
+ else:mesh.set_surface_override_material(index,materials[key])
 
 func lighting(mat):
- for key in ["key_position","key_tint","time","buzz","torch_origin","torch_beam","torch_depth","torch_right","torch_down","torch_projection"]:
+ for key in ["key_position","key_tint","level_light","time","buzz","torch_origin","torch_beam","torch_depth","torch_right","torch_down","torch_projection"]:
   var value=mat.get_shader_parameter(key)
   for surface in materials.values():surface.set_shader_parameter(key,value)
 
@@ -202,16 +218,17 @@ func hold_file(t,frame,weight,bend):
   var along=hands[i][3].global_position-finger.global_position
   finger.global_basis=Basis(along.cross(frame.basis.y).normalized(),.026*weight)*finger.global_basis.orthonormalized()
 
-func hold_light(frame,wall,point,focus):
+func hold_light(frame,point,focus,play_blend,dt):
  sample_clip("Flashlight_Grip",0.,1.,"arm left")
  var upper=arms[0][0]
  var elbow=arms[0][1]
  var toward=frame*forearm.origin-upper.global_position
  toward+=global_basis*Vector3(0,-.139,.043)
- toward=toward.lerp(global_basis*Vector3(.048,-.31,.038),wall)
+ # In play the upper arm hangs within 29 degrees of vertical even when
+ # aiming down. Blend from the director's final pose on both handoff paths.
+ var hanging=minf(toward.y,-Vector2(toward.x,toward.z).length()*1.8)
+ toward.y=lerpf(toward.y,hanging,play_blend)
  align_bone(upper,elbow,toward)
- # Move the prop with the reachable elbow. Keep the glove, cuff and barrel
- # together even on a steep sweep or when the player tucks beside a wall.
  if focus>0.:
   # Converge the offset beam on the selected point by rotating the whole
   # forearm about the elbow, without bending the wrist off the barrel.
@@ -222,8 +239,25 @@ func hold_light(frame,wall,point,focus):
   var correction=Quaternion(along.normalized(),ray.normalized())
   frame.basis=Basis(Quaternion.IDENTITY.slerp(correction,focus))*frame.basis
  elbow.global_basis=frame.basis*forearm.basis
- hands[0][0].global_basis=frame.basis*light_grip.basis
- frame.origin=hands[0][0].global_position-frame.basis*light_grip.origin
+ var wrist=hands[0][0]
+ frame.origin=wrist.global_position-frame.basis*light_grip.origin
+ # Place the target on the handle between wrist and reflector. Both
+ # sweeps must start inside the capsule even when aiming across the body.
+ light_target.global_transform=frame
+ if dt>0.:
+  var shoulder=upper.global_position
+  var space=get_world_3d().direct_space_state
+  light_probe.motion=light_target.global_position-shoulder
+  var safe=1.
+  for offset in [light_grip.origin,Vector3(0,0,-.116)]:
+   light_probe.transform=Transform3D(frame.basis,shoulder+frame.basis*offset)
+   safe=minf(safe,space.cast_motion(light_probe)[0])
+  # Never ease through the wall. Recover full reach smoothly when clear.
+  light_reach=minf(safe,move_toward(light_reach,1.,dt*2.5))
+  light_target.global_position=shoulder+light_probe.motion*light_reach
+  if light_reach<1.:solve(upper,elbow,wrist,light_target.global_transform*light_grip.origin,toward)
+  frame.origin=wrist.global_position-frame.basis*light_grip.origin
+ wrist.global_basis=frame.basis*light_grip.basis
  return frame
 
 func sole_points()->PackedVector3Array:
@@ -273,9 +307,11 @@ func pose(phase,amount,t,travel_dir=Vector3.FORWARD,feet=[],turn=0.,brisk=0.,dri
  sample_clip("Idle",t,1.)
  sample_clip("Walk",phase/TAU,amount)
  sample_clip("Run",phase/TAU,amount*brisk)
- trunk.position=rest_offsets[skeleton.find_bone("spine 1")]
  trunk.rotation.y+=.155*turn
  trunk.rotation.x-=.035*drive
+ plant_feet(feet,phase,amount,travel_dir)
+
+func plant_feet(feet,phase=0.,amount=0.,travel_dir=Vector3.FORWARD):
  for i in 2:
   var leg=legs[i]
   leg[0].position=leg_rest[i]

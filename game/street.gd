@@ -1,5 +1,6 @@
 extends Node3D
 const District=preload("res://district.gd")
+const Oleg=preload("res://level1/oleg.gd")
 const Ambulance=preload("res://ambulance.gd")
 const Batch=preload("res://batch.gd")
 const STICK_DEADZONE=.18
@@ -8,8 +9,13 @@ const FAST_WALK_SPEED=2.70
 const STREET_BODY_RANGE=3.
 const VISION_FADE=.1
 const VISION_DURATION=2.
+const VISION_LIGHT=Vector3(.14,.46,.21)
 const LOOK_RATE=Vector2(2.65,1.85) # Radians per second at full deflection.
 const EXIT_WINDOW_MS=1500
+const PLAYER_RADIUS=.40
+@export var avoidance_steer_strength: float = 2.5
+@export var avoidance_probe_distance: float = 0.65
+var steering=0.
 var pad=-1
 var start_held={}
 var focused=true
@@ -38,6 +44,8 @@ var officer
 var film=preload("res://level1/film.gd").new()
 var torch_shadows=preload("res://torch_shadows.gd").new()
 var opening=preload("res://level1/opening.gd").new()
+var english=false
+var vrach
 var yaw=0.0
 var pitch=-.119
 var phase=0.0
@@ -49,6 +57,8 @@ var follow_back=0.
 var timer=0.0
 var last_escape=-5000
 var exit_prompt=Label.new()
+var interaction=preload("res://interaction.gd").new()
+var pickup=preload("res://egg_pickup.gd").new()
 var kiosk=preload("res://kiosk.gd").new()
 var audio
 var tracks
@@ -93,6 +103,7 @@ func _ready():
  winter.set_shader_parameter("portrait",preload("res://art/ment.png"))
  winter.set_shader_parameter("eyes",preload("res://art/eyes.png"))
  winter.set_shader_parameter("collar",preload("res://art/collar.png"))
+ winter.set_shader_parameter("pharmacy_print",preload("res://art/pharmacy.png"))
  winter.set_shader_parameter("grocery_print",preload("res://art/grocery.png"))
  winter.set_shader_parameter("district_print",preload("res://art/district.jpg"))
  winter.set_shader_parameter("atlas",preload("res://art/print.jpg"))
@@ -125,6 +136,7 @@ func _ready():
   var depths=packed.decompress(384*384*192*2,FileAccess.COMPRESSION_ZSTD)
   var bitmap=Image.create_from_data(384*12,384*16,false,Image.FORMAT_RG8,depths)
   winter.set_shader_parameter("depths",ImageTexture.create_from_image(bitmap))
+ winter.set_shader_parameter("entrance_lamp",district.entrance_lamp)
  winter.set_shader_parameter("count",lamps.size())
  lamps.resize(32)
  energy.resize(32)
@@ -136,11 +148,13 @@ func _ready():
  add_child(player)
  var cs=CollisionShape3D.new()
  cs.shape=CapsuleShape3D.new()
- cs.shape.radius=.29
+ cs.shape.radius=PLAYER_RADIUS
  cs.shape.height=1.79
  cs.position.y=.90
  player.add_child(cs)
  player.collision_layer=2
+ player.motion_mode=CharacterBody3D.MOTION_MODE_GROUNDED
+ player.wall_min_slide_angle=deg_to_rad(5.)
  player.floor_snap_length=.25
  previous_position=player.position
  officer=preload("res://officer.gd").new()
@@ -171,8 +185,10 @@ func _ready():
  torch_shadows.prepare(self)
  ui.add_child(opening)
  opening.start(film,lens.material)
- ui.add_child(kiosk)
  kiosk.prepare(self)
+ pickup.prepare(self)
+ ui.add_child(interaction)
+ interaction.prepare(self)
  ui.add_child(exit_prompt)
  exit_prompt.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
  exit_prompt.grow_horizontal=Control.GROW_DIRECTION_BOTH
@@ -184,8 +200,24 @@ func _ready():
  update_effects(0.)
  get_tree().auto_accept_quit=false
 
+func talk_to_oleg():
+ var story=Oleg.new()
+ story.prepare(self)
+ opening=preload("res://level1/opening.gd").new()
+ opening.english=english
+ lens.get_parent().add_child(opening)
+ lens.get_parent().move_child(opening,exit_prompt.get_index())
+ opening.start(story,lens.material)
+
 func begin_play(skipped=false):
  if opening==null or quitting:return
+ english=opening.english
+ if opening.film!=film:
+  var story=opening.film
+  opening.finish(skipped)
+  opening=null
+  story.restore()
+  return
  film.handoff()
  opening.finish(skipped)
  opening=null
@@ -226,6 +258,7 @@ func lamp(p,c,strength,radius,flicker=false,headlight=false,forward_beam=false,r
 func snow():
  var m=flakes_material
  m.shader=preload("res://storm.gdshader")
+ m.set_shader_parameter("entrance_lamp",district.entrance_lamp)
  m.set_shader_parameter("lamps",lamps)
  m.set_shader_parameter("energy",energy)
  m.set_shader_parameter("count",winter.get_shader_parameter("count"))
@@ -266,9 +299,16 @@ func stick(x_axis,y_axis)->Vector2:
  return raw.normalized()*amount
 
 func rotate_view(delta:Vector2):
- if egg_event_start>0.:return
+ if egg_event_start>0. or pickup.active or delta.is_zero_approx():return
+ var before=Vector2(yaw,pitch)
  yaw=wrapf(yaw-delta.x,-PI,PI)
  pitch=clampf(pitch-delta.y,-1.03,.82)
+ # Only captured mouse motion and the filtered right stick reach here.
+ if pickup.waiting and not kiosk.active and Vector2(yaw,pitch)!=before:
+  pickup.waiting=false
+  egg_event_start=timer
+  audio.sanitar_laugh.play()
+  update_egg_event()
 
 func request_exit(button):
  var now=Time.get_ticks_msec()
@@ -298,7 +338,7 @@ func _input(e):
    toggle_fullscreen()
   return
  if not focused:return
- kiosk.handle(e)
+ interaction.handle(e)
  if e is InputEventJoypadMotion and e.axis in [JOY_AXIS_LEFT_X,JOY_AXIS_LEFT_Y,JOY_AXIS_RIGHT_X,JOY_AXIS_RIGHT_Y,JOY_AXIS_TRIGGER_LEFT]:
   if absf(e.axis_value)>STICK_DEADZONE:pad=e.device
  if e is InputEventJoypadButton and e.button_index==JOY_BUTTON_LEFT_STICK:
@@ -329,6 +369,32 @@ func _input(e):
    fast_walk=not fast_walk
   if e.keycode==KEY_ESCAPE:request_exit("Esc")
 
+func steer_forward(goal:Vector3,current:Vector3,dt:float)->Vector3:
+ # Aim the fan along the requested path. Using the deflected direction
+ # here would make the probes oscillate at the edge of a doorway.
+ var forward=goal.normalized()
+ if avoidance_steer_strength<=0. or avoidance_probe_distance<=0. or current.dot(forward)<=.1:
+  steering=0.
+  return goal
+ var right=forward.cross(Vector3.UP)
+ var origin=player.global_position+Vector3.UP*1.05
+ var space=get_world_3d().direct_space_state
+ var ray=PhysicsRayQueryParameters3D.create(origin,origin+forward*avoidance_probe_distance,player.collision_mask)
+ var blocked=not space.intersect_ray(ray).is_empty()
+ var bias=0.
+ for side in [-1,1]:
+  ray.from=origin+right*(side*.125)
+  ray.to=ray.from+forward.rotated(Vector3.UP,deg_to_rad(-25.*side))*avoidance_probe_distance
+  if space.intersect_ray(ray):bias-=side
+ # Symmetric hits cancel. Let move_and_slide handle broad walls and
+ # keep the extra angle small even when only one shoulder is blocked.
+ var target=bias*(.16 if blocked else .24)
+ if bias==0.:
+  steering=0.
+  return goal
+ steering=lerpf(steering,target,1.-exp(-avoidance_steer_strength*dt))
+ return (forward+right*steering).normalized()*goal.length()
+
 func _physics_process(dt):
  if quitting or opening!=null:return
  previous_position=player.position
@@ -345,14 +411,21 @@ func _physics_process(dt):
  var locked=egg_event_start>0.
  var dir=Vector3.ZERO
  var horizontal=Vector3.ZERO
+ if locked or kiosk.active or pickup.active:steering=0.
  if kiosk.active:
   horizontal=kiosk.approach(dt)
+ elif pickup.active:
+  horizontal=pickup.approach(dt)
  elif not locked:
   var axis=Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W))).normalized()
   if axis==Vector2.ZERO:axis=stick(JOY_AXIS_LEFT_X,JOY_AXIS_LEFT_Y)
   dir=Vector3(axis.x,0,axis.y).rotated(Vector3.UP,yaw)
   var pace=lerpf(FAST_WALK_SPEED if fast_walk else WALK_SPEED,1.08,smoothstep(0.,1.,inspection))
-  horizontal=Vector3(player.velocity.x,0,player.velocity.z).move_toward(dir*pace,dt*10.)
+  var current=Vector3(player.velocity.x,0,player.velocity.z)
+  var goal=dir*pace
+  if axis.y<0.:goal=steer_forward(goal,current,dt)
+  else:steering=0.
+  horizontal=current.move_toward(goal,dt*10.)
  player.velocity=horizontal+Vector3.UP*max(-8.,player.velocity.y-18.*dt)
  player.move_and_slide()
  if not visited_grocery and District.Grocery.entered(previous_position,player.position):
@@ -362,10 +435,12 @@ func _physics_process(dt):
  speed=lerpf(speed,Vector2(actual.x,actual.z).length(),1.-exp(-dt*13))
  var trigger=pad>=0 and Input.get_joy_axis(pad,JOY_AXIS_TRIGGER_LEFT)>.35
  # Track button releases during the vision, but keep the current flashlight pose.
- var inspecting=not locked and not kiosk.active and focused and (inspect_mouse or trigger)
+ var inspecting=not locked and not kiosk.active and not pickup.active and focused and (inspect_mouse or trigger)
  if not locked:inspection=move_toward(inspection,1. if inspecting else 0.,dt/(.34 if inspecting else .44))
  if kiosk.active:
   facing=kiosk.FACING
+ elif pickup.active:
+  facing=pickup.facing
  elif inspecting:
   facing=lerp_angle(facing,yaw,1.-exp(-dt*9.))
  elif not dir.is_zero_approx():
@@ -396,11 +471,13 @@ func _process(dt):
  if opening!=null:
   if opening.advance(dt):
    begin_play()
-  else:
+  elif opening.film==film:
    update_effects(opening.clock)
   return
  timer+=dt
  kiosk.advance(dt)
+ pickup.advance(dt)
+ interaction.refresh()
  tracks.advance(timer)
  var look=stick(JOY_AXIS_RIGHT_X,JOY_AXIS_RIGHT_Y)
  if not look.is_zero_approx():rotate_view(look*LOOK_RATE*dt)
@@ -454,28 +531,34 @@ func update_egg_event():
   var hit=get_world_3d().direct_space_state.intersect_ray(ray)
   if hit and hit.collider==target:
    film.props.remove_victim()
-   set_level_light(Vector3.ONE)
+   if audio.heartbeat_tick<0.:set_level_light(Vector3.ONE)
    district.store.close()
+   district.dispensary.open()
    audio.hum.stop()
    street_reaction_at=timer+.4
   return
- if egg_event_start<0.:
-  if film.beam_strength<=.01 or not district.store.beam_on_eggs(player.position,film.light_origin,film.beam):return
-  egg_event_start=timer
-  audio.sanitar_laugh.play()
+ if egg_event_start<0.:return
  var elapsed=timer-egg_event_start+1e-6
  var opacity=smoothstep(0.,VISION_FADE,minf(elapsed,VISION_DURATION-elapsed))
  var scale_factor=lerpf(.55,1.05,elapsed/VISION_DURATION)
  lens.material.set_shader_parameter("vision",Vector2(opacity,scale_factor) if elapsed<VISION_DURATION else Vector2.ZERO)
  # Change the shop and stretcher once the silhouette fully covers the scene.
  if elapsed>=VISION_FADE and not film.props.street_body:
+  pickup.release()
+  inspection=0.
+  previous_inspection=0.
   district.store.spoil_eggs()
   # Hover upright between the rails, facing along the street toward the shop.
   var feet=Vector3(1.6,0,film.CAR.z+1.)
   feet.y=district.floor_height(feet,false)+1.5
   film.props.stand_victim(feet,Vector3.BACK)
-  set_level_light(Vector3(.14,.46,.21))
+  if audio.heartbeat_tick<0.:set_level_light(VISION_LIGHT)
  if elapsed>=VISION_DURATION:egg_event_start=0.
+
+func start_heartbeat():
+ for mat in [winter,halo,glazing,flakes_material]+officer.materials.values():
+  mat.set_shader_parameter("heartbeat",true)
+ audio.start_heartbeat(timer)
 
 func set_level_light(tint):
  var surfaces=[winter,glazing,sky,halo,flakes_material,mist,
@@ -515,6 +598,13 @@ func update_effects(time,aiming=0.):
  mist.set_shader_parameter("direction",-officer.head.global_basis.z)
  var t=fmod(time,11.8)
  var power=.11 if (t>4. and t<4.09) or (t>4.18 and t<4.24) or (t>4.47 and t<4.82) else .985+.015*sin(time*46.)
+ if audio.heartbeat_tick>=0.:
+  # The first thump begins 60 ms into each cycle. Leave room for the rise.
+  var delta=player.position-district.opposite_entrance
+  var distance=Vector2(delta.x,delta.z).length()
+  var age=fposmod(audio.heartbeat_time(timer,distance),Oleg.PERIOD)-.06
+  set_level_light(VISION_LIGHT*(1.18+1.16*Oleg.double_beat(age)))
+  power=1.
  winter.set_shader_parameter("buzz",power)
  officer.lighting(winter)
  halo.set_shader_parameter("buzz",power)
@@ -531,15 +621,17 @@ func update_camera(dt,blend=1.):
  var raised=smoothstep(0.,1.,lerpf(previous_inspection,inspection,blend))
  var back=lerpf(previous_back,follow_back,blend)
  var bob=-.009*weight*cos(step_phase*2.-.83)+.003*sin(timer*2.7)
- var shop=District.Grocery.inside(p)
+ var shop=District.indoors(p)
  var pivot=p+Vector3(0,1.51-.126*settle+bob,0)
  var sway=(1.-.74*raised)*.017*weight*sin(step_phase-.57)
  var bank=(-sway*.24-.008*lerpf(previous_turn,gait.turn,blend))*(1.-raised)
- var basis_cam=Basis.from_euler(Vector3(pitch,yaw+kiosk.view_offset(yaw),bank))
- var offset=basis_cam*Vector3(.54-.064*settle+sway,.13-.085*settle,1.81-.36*settle+.047*weight)
+ var grab=pickup.view_blend()
+ var view_yaw=lerp_angle(yaw,pickup.facing+.32,grab) if pickup.active else yaw+kiosk.view_offset(yaw)
+ var basis_cam=Basis.from_euler(Vector3(lerpf(pitch,-.34,grab),view_yaw,bank))
+ var offset=basis_cam*Vector3(.54-.064*settle+sway,.13-.085*settle,1.81-.36*settle+.047*weight-.35*grab)
  # Ease out for long strides, preserving the shoulder position in the
  # frame. Ignore the extra travel in the raised-light view and indoors.
- var room=settle*(1.-raised)*(1.-smoothstep(12.1,14.2,p.x) if absf(p.z-38.)<11. else 1.)
+ var room=settle*(1.-raised)*(1.-smoothstep(12.1,14.2,p.x) if absf(p.z-38.)<11. or District.Pharmacy.in_frontage(p.z) else 1.)
  offset+=basis_cam*Vector3(.022+.24*back,-.026-.28*back,.058+back)*room
  offset+=basis_cam*Vector3(-.041,.046,-.175)*raised
  offset+=previous_offset.lerp(camera_offset,blend)*settle*(1.-raised)
@@ -602,7 +694,7 @@ func update_camera(dt,blend=1.):
    var incidence=-wall.normal.dot(travel)
    if incidence>.42:free=minf(free,pivot.distance_to(wall.position)-boom.radius/incidence)
  camera_distance=minf(maxf(.12,free),camera_distance+dt*3.45)
- # Widen the view between the grocery shelves before the camera reaches the coat.
+ # Widen the view near shop fixtures before the camera reaches the coat.
  if shop:
   cam.fov+=18.*(1.-smoothstep(.48,1.31,camera_distance))
  cam.position=pivot+travel*camera_distance

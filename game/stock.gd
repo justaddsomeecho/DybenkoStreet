@@ -91,7 +91,8 @@ func bottle(p,tint,juice=false):
  band(.049,.071,.053,14 if juice else (12 if cap.g>cap.b else 11))
  b.pop()
 
-func egg_stack(p,count,brown):
+func egg_stack(p,count,brown,pickup_parent=null):
+ var loose
  # Open six-by-five pulp trays. The lower part of each shell sits in a cup.
  const PULP=Color("#b9af91")
  const SHELL=[[.013,.011,.011,0,0,.42],[.025,.021,.021,0,0,.73],
@@ -111,7 +112,14 @@ func egg_stack(p,count,brown):
     var color=tint.lerp(PAPER,rng.randf_range(.0,.32))
     shells.transform=b.transform
     egg_positions.append(b.transform*(center+Vector3.UP*.033))
-    shells.loft(center,SHELL if open else COVERED,color,0,8 if open else 6)
+    if pickup_parent and open and col==3 and row==4:
+     # Separate one front egg from the batch and round off its hidden base.
+     var shell=preload("res://batch.gd").new(shells.material)
+     shell.loft(Vector3.DOWN*.033,[[0.,0.,0.],[.007,.008,.008]]+SHELL,color,0,8)
+     loose=shell.finish(pickup_parent,"Shelf egg")
+     loose.global_transform=b.transform.translated_local(center+Vector3.UP*.033)
+    else:
+     shells.loft(center,SHELL if open else COVERED,color,0,8 if open else 6)
   # Raised dividers between adjacent eggs support the next tray.
   for col in 5:
    for row in 4:
@@ -119,6 +127,7 @@ func egg_stack(p,count,brown):
     var cell=Vector3((col-2)*.051,.022,(row-1.5)*.051)
     b.rod(cell,cell+Vector3.UP*.045,.015,PULP,.006,5,0,0.,true)
   b.pop()
+ return loose
 
 func loaf(p,crust,rye):
  b.push(p,Vector3(0,rng.randf_range(-.121,.121),0))

@@ -208,7 +208,7 @@ func newsstand(b):
     b.box(Vector3(dx,count*.006,s*.13),Vector3(.007,.012*count,.006),WOOD)
   b.pop()
 
-func shopfront(b,bread):
+func shopfront(b,pharmacy):
  # Slender fluorescent fitting, junction boxes and canopy snow stops.
  var cream=Color("#b5ab92")
  for sx in [-1.,1.]:
@@ -240,5 +240,5 @@ func shopfront(b,bread):
   var r=rng.randf_range(.011,.031)
   var p=Vector3(rng.randf_range(-10.97,10.97),3.124,2.899)
   b.rod(p,p-Vector3(.013,r*rng.randf_range(3.,13.),0),r,ICE,.001,5,7)
- if not bread:
+ if not pharmacy:
   print_at(b,Vector3(4.982,1.739,1.023),.548,.462,17,.19)

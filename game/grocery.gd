@@ -19,10 +19,9 @@ const IVORY=Color("#fff6d8")
 var b
 var glass
 var goods
+var pickup_eggs=[]
 var fresh_eggs
 var rotten_eggs=MultiMeshInstance3D.new()
-var egg_targets=[]
-var scale_tray
 var egg_counter:Transform3D
 var storefront:Transform3D
 var interior=Node3D.new()
@@ -454,10 +453,10 @@ func eggs():
  b.box(Vector3(0,.753,0),Vector3(.98,.03,.74),STEEL,7)
  scale_dial(Vector3(0,.768,.08))
  goods.egg_stack(Vector3(0,1.254,.08),1,false)
- scale_tray=camera_limit(Vector3(0,1.045,.08),Vector3(.63,.56,.34))
+ camera_limit(Vector3(0,1.045,.08),Vector3(.63,.56,.34))
  for side in [-1,1]:
   b.push(Vector3(side*1.48,0,0))
-  egg_targets.append(solid(Vector3(0,1.225,0),Vector3(1.98,.98,.74)))
+  solid(Vector3(0,1.225,0),Vector3(1.98,.98,.74))
   b.box(Vector3(0,1.22,-.336),Vector3(1.97,1.01,.05),ENAMEL,4)
   for x in [-.964,0.,.964]:
    b.box(Vector3(x,1.22,-.296),Vector3(.034,1.01,.032),STEEL,7)
@@ -470,13 +469,15 @@ func eggs():
    for column in STACKS[row].size():
     var p=Vector3((column-2.5)*.321,y,front-rng.randf_range(.15,.193))
     var slot=column if side<0 else (column+2)%6
-    goods.egg_stack(p,STACKS[row][slot],(slot+row*2)%5==1)
+    var egg=goods.egg_stack(p,STACKS[row][slot],(slot+row*2)%5==1,interior if row==STACKS.size()-1 else null)
+    if egg:pickup_eggs.append(egg)
   b.pop()
- egg_targets.append(placard(Vector3(0,2.25,.04),2.06,12))
+ placard(Vector3(0,2.25,.04),2.06,12)
  b.pop()
  fresh_eggs=goods.shells.finish(interior,"Гастроном • Fresh eggs")
  goods.shells=null
  fresh_eggs.layers=1<<(INTERIOR-1)
+ for egg in pickup_eggs:egg.layers=fresh_eggs.layers
  # One instance per cup, including the tray on the scales. Turn the
  # specimen upright with the cracked side towards the aisle.
  var shells=MultiMesh.new()
@@ -494,22 +495,14 @@ func eggs():
  rotten_eggs.hide()
  interior.add_child(rotten_eggs)
 
-func beam_on_eggs(player,origin,beam):
- # Horizontal distance to the nearest counter edge, in the shop frame.
+func can_inspect_eggs(player):
+ # Stand along the front edge of the 4.94 m counter, including the scales.
  var p=egg_counter.inverse()*player
- var edge=Vector2(maxf(absf(p.x)-2.47,0.),maxf(absf(p.z)-.37,0.))
- if edge.length_squared()>3.*3.:return false
- # Include hanging signs and stop at the first fixture in the beam.
- var ray=PhysicsRayQueryParameters3D.create(origin,origin+beam*4.5,1|4)
- var hit=world.get_world_3d().direct_space_state.intersect_ray(ray)
- if not hit:return false
- var body=hit.collider
- var shape=body.shape_owner_get_owner(body.shape_find_owner(hit.shape))
- if shape==scale_tray:return (egg_counter.inverse()*hit.position).y>=1.254
- return shape in egg_targets
+ return not closed and absf(p.x)<=2.47 and p.z>.37 and p.z<=.37+1.05 and absf(p.y)<.4
 
 func spoil_eggs():
  fresh_eggs.hide()
+ for egg in pickup_eggs:egg.hide()
  rotten_eggs.show()
 
 func checkout():

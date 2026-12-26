@@ -13,7 +13,7 @@ func run():
  w.set_physics_process(false)
  w.timer=5.
  var shots=[
-  ["tram",3.25,8.5,.4,-.115,0.],
+  ["tram",3.25,w.district.TRAM.z+11.,.4,-.115,0.],
   ["kiosk",4.,20.,-.66,-.06,0.],
   ["phone",-7.,-9.,.73,-.074,.96],
   ["street",3.43,35.,0.,-.12,0.],

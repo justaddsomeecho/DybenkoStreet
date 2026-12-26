@@ -7,6 +7,7 @@ uniform sampler2D tailoring : repeat_disable,filter_linear_mipmap_anisotropic;
 uniform sampler2D relief : repeat_disable,filter_linear_mipmap_anisotropic;
 uniform sampler2D shell_cracks : repeat_enable,filter_linear_mipmap;
 uniform vec3 level_light=vec3(1.);
+uniform bool heartbeat=false;
 uniform float blink;
 uniform float time;
 uniform sampler2D eyes : source_color,repeat_disable,filter_linear_mipmap;
@@ -16,8 +17,10 @@ uniform vec3 face_up;
 uniform vec3 face_right;
 uniform sampler2D collar : repeat_enable,filter_linear_mipmap_anisotropic;
 uniform sampler2D district_print : source_color,repeat_disable,filter_linear_mipmap_anisotropic;
+uniform sampler2D pharmacy_print : source_color,repeat_disable,filter_linear_mipmap_anisotropic;
 uniform sampler2D grocery_print : source_color,repeat_disable,filter_linear_mipmap_anisotropic;
 uniform bool officer = false;
+uniform float pocket_load=0.;
 uniform vec4 dye : source_color = vec4(1.);
 uniform sampler2D portrait : source_color,repeat_disable,filter_linear_mipmap_anisotropic;
 uniform sampler2D atlas : source_color,repeat_disable,filter_linear_mipmap_anisotropic;
@@ -26,6 +29,7 @@ uniform vec4 energy[32];
 uniform int count;
 uniform float buzz = 1.0;
 uniform bool shop_closed=false;
+uniform int entrance_lamp=-1;
 uniform vec3 walker;
 uniform vec3 soles[4];
 uniform vec3 limbs[14];
@@ -46,6 +50,10 @@ varying vec3 normal_world;
 varying vec3 local;
 varying vec3 local_n;
 void vertex(){
+ if(pocket_load>0. && VERTEX.x<-.105 && VERTEX.y<1.04 && VERTEX.z>0.){
+  float weight=pocket_load*(1.-smoothstep(.82,1.04,VERTEX.y));
+  VERTEX+=vec3(-.042,-.109,.059)*weight;
+ }
  if(UV2.x>9.5 && UV2.x<10.5){
   // The portrait mapping on the v03 face has about one millimetre per
   // texel. Follow those landmarks in the final head frame. Keep the
@@ -217,6 +225,8 @@ void fragment(){
   k=0;
   if(shop_closed)emission=0.;
  }
+ bool entrance_bulb=k==146;
+ if(entrance_bulb)k=0;
  float shine=.035;
  float power=18.;
  vec3 an=abs(local_n);
@@ -277,6 +287,7 @@ void fragment(){
  float stain=a.r*.54+b.r*.23+a.b*.23;
  float rust=smoothstep(.72,.86,stain+grit*.65);
  float snow=0.;
+ bool pharmacy=abs(p.z+3.56)<10.93;
  if(k==8){
    // A soaked patch in the cloth, bounded by the trouser mesh.
    float u=length((local.xz-vec2(.085,.028))*vec2(4.45,7.8));
@@ -368,7 +379,7 @@ void fragment(){
    if(mod(index.x+index.y,2.)<.5)base*=vec3(.68,.75,.73);
    // Salt and meltwater thin out along the entrance and stop before
    // the dairy cases, leaving the polished tiles visible beneath them.
-   vec2 stepv=p.xz-vec2(14.20,41.54);
+   vec2 stepv=p.xz-vec2(14.20,pharmacy?-.46:41.54);
    float trail=1.-smoothstep(.72,4.84,length(stepv*vec2(.82,1.4)));
    float moisture=trail*smoothstep(.35,.754,.74*a.r+.47*b.b+.44*grit);
    base*=1.-.231*moisture;
@@ -379,6 +390,11 @@ void fragment(){
   base=mix(base*.44,base,grout);
   shine=(.13+.14*stain)*grout;
   power=42.;
+ }else if(k>=160 && k<176){
+  int id=k-160;
+  vec2 tex=(vec2(float(id%4),float(id/4))+clamp(UV,.008,.992))*.25;
+  base*=texture(pharmacy_print,tex).rgb*(.95+.12*a.r);
+  shine=.035;
  }else if(k>=60 && k<100){
   int id=k-60;
   if(shop_closed && id==11)emission=0.; // ВХОД
@@ -450,7 +466,7 @@ void fragment(){
   float facing=max(0.,dot(direction,normalize(v.xz)));
   float flute=sin(301.593*UV.x)*(1.-smoothstep(.39,1.,48.*fwidth(UV.x)));
   float center=1.-smoothstep(.104,.21,UV.y);
-  float spot=pow(outward,5.)*pow(facing,4.)*center;
+  float spot=heartbeat?.32*center:pow(outward,5.)*pow(facing,4.)*center;
   base*=.77+.22*flute;
   base=mix(base,vec3(1.,.895,.58),.91*spot);
   emission=.34+.22*center+2.17*spot;
@@ -593,7 +609,7 @@ void fragment(){
   vec4 paint=surface_tile(relief,coating,vec2(1.));
   float scale=smoothstep(.42,.96,paint.a+.49*(stain-.52));
   rust=clamp(.46*rust+.76*scale,0.,1.);
-  if(p.x>14.1 && p.z>27.65 && p.z<48.3 && p.y<3.)rust*=.18;
+  if(p.x>14.1 && (pharmacy || (p.z>27.65 && p.z<48.3)) && p.y<3.)rust*=.18;
   if(k==136)rust*=.51;
   base*=.7+.51*stain+.41*grit+.86*(paint.b-.5);
   base=mix(base,vec3(.35,.163,.083)*(.74+.45*paint.b),rust);
@@ -688,40 +704,44 @@ void fragment(){
  float sky=max(0.,dot(n,l));
  vec3 ambient=vec3(.107,.137,.183)*(.86+.38*n.y)+vec3(.109,.145,.186)*sky;
  vec3 light=ambient;
+ vec3 steady=vec3(0.);
  vec3 scatter=vec3(0.);
  vec3 spec=vec3(.115,.157,.194)*shine*pow(max(0.,dot(n,normalize(l+v))),power);
  // The shop is lit by a regular grid of paired fluorescent tubes. Use
  // the four adjacent fittings instead of extending the street shadow atlas.
  bool receiver=p.y<2.1 && (k==1 || k==2 || k==3 || k==4 || k==100 || k==101 || k==108 || k==136 || (k==7 && p.y<.14));
- bool interior=p.x>13.45 && p.x<24.75 && p.z>27.64 && p.z<48.28 && p.y<3.02;
+ bool interior=p.x>13.45 && p.x<24.75 && (pharmacy || (p.z>27.64 && p.z<48.28)) && p.y<3.02;
  // Feather the two lighting environments through the open doorway.
  // A hard plane cuts a bright horizontal seam across the coat mid-step.
  float shop=interior?1.:0.;
- if(!shop_closed && p.y<2.52 && abs(p.z-41.54)<1.23 && abs(p.x-13.6)<1.72){
-  float aperture=1.-smoothstep(1.02,1.23,abs(p.z-41.54));
+ float door_z=pharmacy?-.46:41.54;
+ if((pharmacy || !shop_closed) && p.y<2.52 && abs(p.z-door_z)<1.23 && abs(p.x-13.6)<1.72){
+  float aperture=1.-smoothstep(1.02,1.23,abs(p.z-door_z));
   shop=mix(shop,smoothstep(12.05,15.23,p.x),aperture);
  }
- if(shop_closed && interior){
+ if(shop_closed && interior && !pharmacy){
   light=ambient*.12;
   spec*=.12;
   emission=0.;
  }else if(shop>0.){
-  vec2 grid=(p.xz-vec2(15.88,29.94))/vec2(3.3,4.);
+  vec2 origin=vec2(15.88,pharmacy?-11.56:29.94);
+  vec2 grid=(p.xz-origin)/vec2(3.3,4.);
   vec2 cell=clamp(floor(grid),vec2(0.),vec2(1.,3.));
   light=mix(ambient,vec3(.127,.163,.162)*(.84+.29*n.y),shop);
-  float dado=min(min(p.x-14.16,24.26-p.x),min(p.z-27.87,48.11-p.z));
+  float dado=min(min(p.x-14.16,24.26-p.x),pharmacy?10.73-abs(p.z+3.56):min(p.z-27.87,48.11-p.z));
   ao*=1.-.23*shop*(1.-smoothstep(.0,.526,dado));
   if(k==1)base=mix(base,vec3(.678,.635,.517),.38*shop);
   for(int j=0;j<4;j++){
    vec2 id=cell+vec2(float(j%2),float(j/2));
-   vec2 lamp=vec2(15.88,29.94)+id*vec2(3.3,4.);
+   vec2 lamp=origin+id*vec2(3.3,4.);
    vec3 ray=vec3(lamp.x,2.718,lamp.y)-p;
    ray.z-=clamp(ray.z,-.57,.57);
    float att=1./(1.+.62*dot(ray,ray));
    vec3 ld=normalize(ray);
    vec3 color=mix(vec3(.787,.988,.914),vec3(1.,.872,.69),step(1.5,id.x));
    color*=shop*(.917+.146*sin(id.x*2.7+id.y*4.));
-   if(id==vec2(1.,2.))color*=.576;
+   if(pharmacy)color*=vec3(1.13,1.02,.92);
+   else if(id==vec2(1.,2.))color*=.576;
    float visibility=receiver?body_shadow(p,ray,.148):1.;
    light+=color*att*(.139+1.195*max(0.,dot(n,ld)))*visibility;
    spec+=color*att*visibility*shine*.76*pow(max(0.,dot(n,normalize(ld+v))),power);
@@ -737,7 +757,7 @@ void fragment(){
    vec3 col=energy[i].rgb*(1.-shop)*(energy[i].w==1.?buzz:1.);
    // The patrol car and tram point along +Z. Their lamps throw light
    // onto the road with only a small bounce back toward their own paint.
-   if(energy[i].w==3.){
+   if(energy[i].w==3. && !heartbeat){
     vec2 sweep=vec2(sin(time*4.86-.116),cos(time*4.86-.116));
     float cone=pow(max(0.,dot(sweep,-ray.xz/max(.01,length(ray.xz)))),8.);
     float vertical=1.-smoothstep(.37,.95,abs(ld.y));
@@ -775,9 +795,15 @@ void fragment(){
     visibility*=mix(.24,1.,smoothstep(-penumbra,penumbra,max(gap.x,gap.y)));
    }
    col*=visibility;
-   light+=col*lum*(nl*.88+.12);
+   vec3 diffuse=col*lum*(nl*.88+.12);
    float hl=pow(max(0.,dot(n,normalize(ld+v))),power);
-   spec+=col*att*att*shine*hl*(.3+.7*nl);
+   vec3 highlight=col*att*att*shine*hl*(.3+.7*nl);
+   // Keep the doorway pool and its reflections outside the green pulse.
+   if(i==entrance_lamp)steady=(base*diffuse+highlight)*ao;
+   else{
+    light+=diffuse;
+    spec+=highlight;
+   }
   }
  }
  // The lamps inside the tram add a dim, warm ceiling bounce.
@@ -801,7 +827,7 @@ void fragment(){
    vec3 r=(p-shell)*vec3(1.,.72,.88);
    ao*=.38+.62*smoothstep(.012,.049,length(r));
  }
- // The inspection beam retains its own colour when the street lights change.
+ // Keep the inspection beam separate for the grocery vision.
  vec3 torch_rgb=vec3(0.);
  if(length(torch_beam)>.01){
    vec3 path=p-torch_origin;
@@ -862,11 +888,19 @@ void fragment(){
   rgb+=vec3(.098,.143,.18)*rim*(.7+.3*n.y)*ao;
   rgb+=vec3(.049,.061,.082)*base*ao;
  }
- if(level_light.g<1. && !(reflector && length(torch_beam)>.01)){
-  // Let even red and blue lamps contribute to the green illumination.
-  rgb=mix(rgb,vec3(dot(rgb,vec3(.3,.55,.15))),.45)*level_light;
+ if(heartbeat){
+  // The beacon, signs and flashlight all follow the same green double beat.
+  rgb=vec3(dot(rgb+torch_rgb,vec3(.3,.55,.15)))*level_light;
+  scatter*=level_light;
+ }else{
+  if(level_light.g<1. && !(reflector && length(torch_beam)>.01)){
+   // Let even red and blue lamps contribute to the green illumination.
+   rgb=mix(rgb,vec3(dot(rgb,vec3(.3,.55,.15))),.45)*level_light;
+  }
+  rgb+=torch_rgb;
  }
- rgb+=torch_rgb;
+ rgb+=steady;
+ if(entrance_bulb)rgb=base*emission;
  float fog=1.-exp(-.013*d-.00049*d*d);
  vec3 excess=max(rgb-.56,vec3(0.));
  rgb=min(rgb,vec3(.56))+.33*(1.-exp(-excess*3.03));

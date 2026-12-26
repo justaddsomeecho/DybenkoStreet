@@ -1,6 +1,9 @@
 shader_type spatial;
 render_mode unshaded,blend_add,depth_draw_never,depth_test_disabled,cull_disabled,fog_disabled;
 uniform vec3 level_light=vec3(1.);
+uniform bool heartbeat=false;
+uniform vec3 entrance_bulb;
+varying float steady;
 uniform sampler2D depth_map : hint_depth_texture, filter_nearest, repeat_disable;
 varying float lamp_z;
 varying float dist;
@@ -10,10 +13,11 @@ uniform float buzz=1.;
 uniform vec2 lens_blur;
 void vertex(){
  vec3 center=(VIEW_MATRIX*vec4(VERTEX,1.)).xyz;
+ steady=distance(VERTEX,entrance_bulb)<.01?1.:0.;
  lamp_z=-center.z;
  dist=length(center);
  sweep=1.;
- if(COLOR.a<.75){
+ if(COLOR.a<.75 && !heartbeat){
   vec2 axis=vec2(sin(time*4.86-.116),cos(time*4.86-.116));
   float facing=dot(axis,normalize(CAMERA_POSITION_WORLD.xz-VERTEX.xz));
   sweep=.15+1.23*pow(max(0.,facing),9.);
@@ -37,6 +41,7 @@ void fragment(){
  float visible_z=PROJECTION_MATRIX[3][2]/(2.*depth-1.+PROJECTION_MATRIX[2][2]);
  float thickness=clamp(.19*UV2.x,.27,1.22);
  float visibility=smoothstep(-thickness,.02,visible_z-lamp_z+.064);
- ALBEDO=COLOR.rgb*level_light;
+ vec3 glow=heartbeat?vec3(dot(COLOR.rgb,vec3(.3,.55,.15))):COLOR.rgb;
+ ALBEDO=steady>.5?COLOR.rgb:glow*level_light;
  ALPHA=visibility*sweep*value*(1.-smoothstep(.55,1.,r))*smoothstep(.0,1.3,dist)*exp(-dist*.021)*abs(UV2.y)*(UV2.y<0.?buzz:1.);
 }

@@ -17,9 +17,6 @@ func car(p):
  return CAR+p.rotated(Vector3.UP,-.116)
 func prepare(world):
  w=world
- clearance.shape=SphereShape3D.new()
- clearance.shape.radius=.087
- clearance.collision_mask=5
  props.build(w)
  props.stretcher.position=BED
  props.stretcher.rotation.y=PI/2
@@ -68,10 +65,10 @@ func lens(eye,point,angle,depth_of_field=0.,subject=null):
  focus=eye.distance_to(subject if subject!=null else point)
  iris=depth_of_field
 
-func flashlight(palm,target,wall,point,focus):
+func flashlight(palm,target,point,focus,play_blend=0.,dt=0.):
  beam=(target-palm).normalized()
  var frame=Transform3D(Basis.looking_at(beam,actor.global_basis.x.cross(beam)),palm)
- props.torch.global_transform=actor.hold_light(frame,wall,point,focus)
+ props.torch.global_transform=actor.hold_light(frame,point,focus,play_blend,dt)
  beam=-props.torch.global_basis.z
  light_origin=props.torch.to_global(Vector3(0,0,-.145))
 
@@ -82,9 +79,6 @@ var last_grip
 var last_beam
 var last_head
 var last_trunk
-var tucked=0.
-var brush=0.
-var clearance=PhysicsShapeQueryParameters3D.new()
 func handoff():
  direct(DURATION)
  # Reuse the pre-IK target. The torch already includes the reach correction.
@@ -94,26 +88,6 @@ func handoff():
  last_head=actor.head.rotation
  last_trunk=actor.trunk.rotation
  w.winter.set_shader_parameter("key_tint",Vector3.ZERO)
-
-func extension_limit(end):
- # Probe the entire line from the chest out to the glove or lamp, with
- # enough lead to tuck the elbow before the reflector reaches a surface.
- var origin=actor.global_position
- origin.y=end.y
- var delta=end-origin
- clearance.transform=Transform3D(Basis.IDENTITY,origin)
- clearance.motion=delta+delta.normalized()*.183
- var space=w.get_world_3d().direct_space_state
- var allowed=space.cast_motion(clearance)[0]
- return clampf((1.-allowed)*1.54,0.,1.)
-
-func shoulder_room():
- # Check the wall to the left even when the light points along it. Tuck
- # the elbow and lean away without changing the walking or aiming direction.
- clearance.transform=Transform3D(Basis.IDENTITY,actor.to_global(Vector3(0,1.26,0)))
- clearance.motion=actor.global_basis*Vector3(-.632,0,-.117)
- var allowed=w.get_world_3d().direct_space_state.cast_motion(clearance)[0]
- return 1.-smoothstep(.413,1.,allowed)
 
 func carry(t,motion,phase=0.,turn_lag=0.,attention=Vector2(0.,-.119),raised=0.,point=Vector3.ZERO,brisk=0.,drive=0.,dt=0.):
  var blend=smoothstep(0.,.85,t)
@@ -145,13 +119,6 @@ func carry(t,motion,phase=0.,turn_lag=0.,attention=Vector2(0.,-.119),raised=0.,p
  local_grip+=Vector3(.007*sin(.94*t),.009*sin(t*2.7-.41),.007*sin(t*1.74))*(1.-.78*raised)
  local_grip+=(1.-.78*raised)*motion*Vector3(.023*sin(phase-.4),-.021*cos(2.*phase-.65),.027*cos(phase-.61))
  local_grip=local_grip.rotated(Vector3.UP,turn_lag*.78)
- if dt>0.:
-  brush=maxf(shoulder_room(),move_toward(brush,0.,dt*3.58))
-  var lean=brush*blend
-  actor.trunk.rotation.z-=.151*lean
-  actor.head.rotation.z+=.123*lean
-  actor.trunk.position.x+=.080*lean
-  local_grip.x+=.109*lean
  var palm=actor.to_global(last_grip.lerp(local_grip,blend))
  # Let the beam settle 120 ms after the arm, keeping the glove rigid on the light.
  var aim=Vector3(.126-.027*motion*sin(phase-.82),-.062-.029*motion*cos(2.*phase-1.26),-1.)
@@ -161,21 +128,11 @@ func carry(t,motion,phase=0.,turn_lag=0.,attention=Vector2(0.,-.119),raised=0.,p
  var direction=actor.global_basis*along
  if raised>0.:
   direction=direction.lerp((point-palm).normalized(),raised*blend)
- if dt>0.:
-  var limit=maxf(extension_limit(palm),extension_limit(palm+direction.normalized()*.15))
-  tucked=maxf(limit,move_toward(tucked,0.,dt*3.46))
-  if tucked>.0:
-   var amount=tucked*blend
-   var close=actor.to_global(Vector3(-.192+.091*brush,1.019+.061*raised,-.137))
-   actor.trunk.rotation.y+=.16*amount
-   palm=palm.lerp(close,amount)
-   var lowered=actor.global_basis*Vector3(.165,-.985,.045).normalized()
-   direction=direction.normalized().slerp(lowered,amount)
- var wall=maxf(tucked,brush)*blend
  if w.kiosk.elapsed>=0.:w.kiosk.pose(actor)
- flashlight(palm,palm+direction,wall,point,raised*blend*(1.-wall))
+ if w.pickup.elapsed>=0.:w.pickup.pose(actor)
+ flashlight(palm,palm+direction,point,raised*blend,blend,dt)
  props.torch.visible=actor.visible
- beam_strength=lerpf(.425,(4.6+3.8*raised)*(1.-.68*tucked),blend)
+ beam_strength=lerpf(.425,4.6+3.8*raised,blend)
  actor.expression(gaze,w.eyelids(t+DURATION),expression(t+DURATION,raised))
  actor.sync_skin()
 
@@ -284,7 +241,7 @@ func inspection(t):
   1.166+.048*sin(t*1.16)+.134*light-.114*up,-.492-.102*lean+.11*up))
  inspection_goal=goal
  var palm=actor.hands[0][0].global_position.lerp(goal,light)
- flashlight(palm,bed(pt).lerp(palm+Vector3(.1,-1.,0),1.-light),0.,bed(pt),light*(1.-up))
+ flashlight(palm,bed(pt).lerp(palm+Vector3(.1,-1.,0),1.-light),bed(pt),light*(1.-up))
  beam_strength=ramp(t,18.48,18.56)*.425
  var face=actor.head.global_position+actor.head.global_basis*Vector3(0,.032,-.098)
  key=bed(Vector3(-.61,1.15,.88))

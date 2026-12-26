@@ -32,11 +32,21 @@ func exercise():
  var triangles=0
  var used={}
  assert(officer.skeleton.get_bone_count()==99)
- for title in ["Idle","Walk","Run","Hold_Document","Flashlight_Grip","Knock_Door"]:
+ var one_shots=["Flashlight_Grip","Knock_Door","Grab_Shelf_Item","Grab_Floor_Item"]
+ for title in ["Idle","Walk","Run","Hold_Document"]+one_shots:
   var clip=officer.clips[title][0]
   assert(clip.length>0. and clip.get_track_count()>0)
-  var one_shot=title in ["Flashlight_Grip","Knock_Door"]
+  var one_shot=title in one_shots
   assert(clip.loop_mode==(Animation.LOOP_NONE if one_shot else Animation.LOOP_LINEAR))
+ var shelf=officer.clips["Grab_Shelf_Item"][0]
+ assert(is_equal_approx(shelf.length,41./30.) and shelf.get_track_count()==23)
+ for i in shelf.get_track_count():
+  var bone=str(shelf.track_get_path(i).get_subname(0))
+  assert(bone.begins_with("arm right ") or bone.begins_with("head neck ") or bone in ["spine 3","spine 4"])
+ var pickup=officer.clips["Grab_Floor_Item"]
+ assert(is_equal_approx(pickup[0].length,47./30.) and pickup[2]>=0)
+ for side in ["left","right"]:
+  assert(officer.skeleton.find_bone("leg "+side+" knee") in pickup[1])
  for part in officer.model.find_children("*","MeshInstance3D"):
   var surface=part.mesh.surface_get_arrays(0)
   triangles+=surface[Mesh.ARRAY_INDEX].size()/3

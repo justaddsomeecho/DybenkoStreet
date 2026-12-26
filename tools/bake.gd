@@ -7,10 +7,12 @@ func bake():
  root.add_child(world)
  var out=FileAccess.open("../tools/scene.bin",FileAccess.WRITE)
  out.store_buffer(world.lamps.to_byte_array())
- # Bake the shop in its open state while the canopy lamps are on.
+ # Bake both storefronts with their leaves in the lit, open position.
+ var pharmacy=world.district.dispensary
+ pharmacy.open_doors()
  var store=world.district.store
  var geometry=world.get_children()+store.interior.get_children()
- for door in store.doors:geometry.append_array(door.get_children())
+ for door in store.doors+pharmacy.doors:geometry.append_array(door.get_children())
  for child in geometry:
   if child is MeshInstance3D and child.visible and child.material_override==world.winter:
    var mesh=child.mesh

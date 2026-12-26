@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, fog_disabled;
 uniform vec3 level_light=vec3(1.);
+uniform bool heartbeat=false;
 uniform bool shop_closed=false;
 uniform sampler2D field : repeat_enable,filter_linear_mipmap;
 uniform vec2 lens_blur;
@@ -49,7 +50,7 @@ void fragment(){
    glass=vec3(.254,.388,.411)+.246*smoothstep(.978,1.,abs(sin(sky.x*8.15+sky.y*5.8)));
    opacity=.085+.25*grazing+.047*drops;
  }
- glass*=level_light;
+ if(!heartbeat)glass*=level_light;
  if(length(torch_beam)>.1){
   vec3 ray=world-torch_origin;
   float alignment=dot(normalize(ray),normalize(torch_beam));
@@ -58,6 +59,7 @@ void fragment(){
   glass+=cone*(.26+.26*ice+.47*glare)*vec3(.943,.938,.91);
   opacity+=.24*glare*cone;
  }
+ if(heartbeat)glass=vec3(dot(glass,vec3(.3,.55,.15)))*level_light;
  ALBEDO=glass;
  // Frost from the transparent pass should not appear in sharp focus
  // when the camera is resolving a nearby face.

@@ -46,6 +46,16 @@ Mikhail’s Russian monologue uses the [Dmitri neural voice from Piper](https://
 
 The game includes [the mix](../../game/level1/mix.wav) and [the prop atlas](../../game/level1/cards.png). After editing the voice, score or lettering, run `tools/level1/assets.sh` from the repository root, then import and export the project as described in the [build instructions](../../README.md). Caption-only edits in the JSON file require just a new export.
 
+## Pharmacy conversation
+
+[Window prompt](Oleg-window.jpg) · [Oleg’s title](Oleg.jpg) · [Basement lighting](Oleg-basement.jpg)
+
+[Oleg’s director](../../game/level1/oleg.gd) borrows the waiting doctor and the player camera. [The lab and basement](../../game/level1/oleg_room.gd) exist only during playback. Both completion and Space restore the player camera and street sound, remove Oleg and start the [heartbeat loop](../../game/art/heartbeat.wav). The street shaders follow the same double beat as the shells. The source loop has thumps at 60 and 232 ms in each 800 ms cycle. After the conversation, horizontal distance to the apartment door opposite the pharmacy controls playback speed. The tempo varies smoothly from 50 BPM at 16 m and beyond to 110 BPM within 2 m. The shaders follow the audio playback position, accounting for playback speed and output latency. The entrance lamp stays yellow-white throughout. The opening and the conversation share title styling and the F1 language setting.
+
+The [49-second mix](../../game/level1/oleg.wav) starts with the morning discovery. The name and occupation appear only on screen. The 17 Russian takes use Piper’s `ru_RU-denis-medium.onnx` at length scale 1.14. [The captions](../../game/level1/oleg.json) are timed to that mix. The shells pulse every 800 ms from 20.00 to 33.60 seconds. Keep the pause before the rupture at 35.04 seconds in sync with the cloud and shell fragments. The heartbeat returns at 44.80, 46.60 and 48.05 seconds as the pocket sags.
+
+The [conversation check](../oleg_check.gd) starts with the pharmacy lit, the doors closed and Vrach absent. It uses a direct flashlight hit on the floating orderly to open the pharmacy and spawn Vrach, then checks both completion and Space. The pharmacy stays open after Oleg disappears. It passed in Godot 4.8 and against the [Windows build](https://github.com/justaddsomeecho/DybenkoStreet/releases/download/pre-alpha/Dybenko-Windows-x64.zip) loaded with `--main-pack`. The mixer and rendered views confirmed both light peaks across the loop. Windows startup still needs a native check because Wine stopped before launch with a system call error. See the [verification commands](../../README.md#verify-and-export).
+
 ## Rebuilding the standalone film on Linux
 
 The renderer uses Godot 4.8, a C compiler, libepoxy and libjpeg headers, an EGL OpenGL 4.3 context, FFmpeg with libx264 and libass, Python 3 with Pillow and NumPy, and Fontconfig with Noto Sans, Liberation Mono and Liberation Serif. Mesa llvmpipe works without a display. Allow about 2 GB of scratch space.

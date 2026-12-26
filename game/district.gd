@@ -6,12 +6,20 @@ var fittings=Fixtures.new()
 var gutter=preload("res://gutter.gd").new()
 const Grocery=preload("res://grocery.gd")
 var store=Grocery.new()
+const Pharmacy=preload("res://pharmacy.gd")
+var dispensary=Pharmacy.new()
+var opposite_entrance:Vector3
+var entrance_lamp=-1
+
+static func indoors(p):
+ return Grocery.inside(p) or Pharmacy.inside(p)
 const B=preload("res://batch.gd")
 # Plan view of the shovelled entrance, centre X/Z followed by half extents.
 const CLEARING=Vector4(-12.4,39.2,2.18,2.08)
 
 const KIOSK=Vector3(10.4,0,17.92)
 const STOP=Vector3(-8.97,0,21.7)
+const TRAM=Vector3(1.6,0,-38.5)
 const PATH_LIMIT=12
 # Each rectangle holds the centre and half sizes in the street's XZ plane.
 # Carry the shovelled area past the gutter so the road slush breaks at the kerb.
@@ -25,7 +33,7 @@ static func edge(p:Vector3,area:Vector4)->float:
  return maxf(absf(p.x-area.x)-area.z,absf(p.z-area.y)-area.w)
 
 func snow_edge(p:Vector3)->float:
- if Grocery.inside(p):return -1.
+ if indoors(p):return -1.
  var d=edge(p,CLEARING)
  for path in paths:d=minf(d,edge(p,path))
  return d
@@ -38,8 +46,8 @@ var probe=PhysicsRayQueryParameters3D.new()
 
 func floor_height(p:Vector3,compress=true)->float:
  var x=absf(p.x)
- if p.x>13.30 and p.x<14.34 and absf(p.z-Grocery.DOOR_Z)<1.17:return .037
- if Grocery.inside(p):return .023
+ if p.x>13.30 and p.x<14.34 and minf(absf(p.z-Grocery.DOOR_Z),absf(p.z-Pharmacy.DOOR_Z))<1.17:return .037
+ if indoors(p):return .023
  if x>4.72:
   probe.from=Vector3(p.x,1.,p.z)
   probe.to=Vector3(p.x,-.075,p.z)
@@ -117,8 +125,10 @@ func ground(banks):
   if s<0:
    w.solid(Vector3(14.55*s,2,0),Vector3(.3,4,126))
   else:
-   # Leave the same opening in the street boundary as in the shop front.
-   for ends in [[-63.,Grocery.DOOR_Z-Grocery.HALF],[Grocery.DOOR_Z+Grocery.HALF,63.]]:
+   # The pharmacy window wall supplies its own collision along the entire frontage.
+   for ends in [[-63.,Pharmacy.CENTRE-Pharmacy.HALF_WIDTH],
+     [Pharmacy.CENTRE+Pharmacy.HALF_WIDTH,Grocery.DOOR_Z-Grocery.HALF],
+     [Grocery.DOOR_Z+Grocery.HALF,63.]]:
     w.solid(Vector3(14.55,2,(ends[0]+ends[1])*.5),Vector3(.3,4,ends[1]-ends[0]))
   w.solid(Vector3(0,2,s*48.64),Vector3(35,4,.62))
   kerbs(s)
@@ -242,6 +252,7 @@ func drift(p,r):
     normal=(Vector3.UP.lerp(normal/normal.y,amount)-outward*(pos.y+.014)*6.*u*(1.-u)/.69).normalized()
     pos.y=lerpf(-.014,pos.y,amount)
    if p.x+pos.x>13.65 and p.z+pos.z>27.:pos.y=-.014
+   if p.x+pos.x>13.35 and Pharmacy.in_frontage(p.z+pos.z):pos.y=-.014
    b.vertex(p+pos,normal,snow,Vector2.ZERO,Vector2(3,0),1.-.18*t)
    if ring:
     var j=start+ring*n+i
@@ -280,14 +291,16 @@ func blocks():
      b.quad(Vector3(x*3.2-21,y*2.9+2,1.05),Vector3(.76,0,0),Vector3(0,.82,0),amber if lit else black,5,.65 if lit else 0.)
    b.pop()
  flush("Outer district")
-func block(cols,floors,shop,bread):
+func block(cols,floors,shop,pharmacy):
  var width=cols*3.12
  var height=floors*2.94+.56
  var tint=[Color("#bfb8a4"),Color("#a59582"),Color("#969895"),Color("#b5aea1")].pick_random()
- if shop:
+ if shop or pharmacy:
   # Carry the flats above the sales floor, with two solid wings alongside.
   b.box(Vector3(0,(height+3.1)*.5,-6.12),Vector3(width,height-3.1,12),tint,1)
-  for ends in [[-width*.5,-12.4],[8.32,width*.5]]:
+  var left=-1.56-Pharmacy.HALF_WIDTH if pharmacy else -12.4
+  var right=-1.56+Pharmacy.HALF_WIDTH if pharmacy else 8.32
+  for ends in [[-width*.5,left],[right,width*.5]]:
    var p=Vector3((ends[0]+ends[1])*.5,1.55,-6.)
    var size=Vector3(ends[1]-ends[0],3.1,12.)
    b.box(p,size,tint,1)
@@ -305,9 +318,9 @@ func block(cols,floors,shop,bread):
   for j in floors:
    var y=j*2.94+2.03
    var c=tint*randf_range(.82,1.09)
-   if shop and not j and i==6:continue
+   if not j and ((shop and i==6) or (pharmacy and i in range(2,9))):continue
    b.quad(Vector3(x,y,-.04),Vector3(1.557,0,0),Vector3(0,1.469,0),c,1,0,.73 if j else .44)
-   if not j and (shop or bread) and i in range(2,9):continue
+   if not j and (shop or pharmacy) and i in range(2,9):continue
    if not j and i%6==2:
     entrance(x)
     continue
@@ -339,14 +352,15 @@ func block(cols,floors,shop,bread):
       b.box(Vector3(x+dx,y+.51,1.17),Vector3(.058,1.61,.062),frame)
      for dx in [-1.44,1.44]:b.box(Vector3(x+dx,y+.51,.58),Vector3(.06,1.64,1.13),metal,5)
   if i%4==0:
-   b.rod(Vector3(x-1.43,.29,.12),Vector3(x-1.43,height,.12),.074,metal,.074,9,4)
-   b.rod(Vector3(x-1.43,.4,.12),Vector3(x-1.43,.19,.38),.079,metal)
-   for dy in range(floors):b.box(Vector3(x-1.43,dy*2.94+1,.11),Vector3(.22,.06,.24),soot)
+   var above_shop=pharmacy and i in [4,8]
+   b.rod(Vector3(x-1.43,3.3 if above_shop else .29,.12),Vector3(x-1.43,height,.12),.074,metal,.074,9,4)
+   if not above_shop:b.rod(Vector3(x-1.43,.4,.12),Vector3(x-1.43,.19,.38),.079,metal)
+   for dy in range(1 if above_shop else 0,floors):b.box(Vector3(x-1.43,dy*2.94+1,.11),Vector3(.22,.06,.24),soot)
   if i%3==0:
    b.box(Vector3(x,height+.58,-2.),Vector3(1.6,1.3,1.4),metal,1)
    b.rod(Vector3(x,height,-2.),Vector3(x,height+3.4,-2.),.022,soot)
    for h in [2.4,3.1]:b.rod(Vector3(x-.83,height+h,-2.),Vector3(x+.83,height+h,-2.),.017,soot)
- if shop or bread: storefront(bread)
+ if shop or pharmacy: storefront(pharmacy)
 func entrance(x):
  b.box(Vector3(x,1.28,.01),Vector3(1.95,2.63,.19),soot)
  b.box(Vector3(x,1.21,.117),Vector3(1.42,2.39,.116),Color("#284849"),4)
@@ -358,65 +372,64 @@ func entrance(x):
  b.box(Vector3(x,.14,.53),Vector3(2.64,.27,1.13),concrete,1)
  b.box(Vector3(x,.074,1.18),Vector3(2.87,.14,.31),concrete,1)
  solid(Vector3(x,1.3,.57),Vector3(2.67,2.6,1.33))
- b.box(Vector3(x,2.51,.3),Vector3(.31,.14,.23),amber,0,.9)
- if abs((b.transform*Vector3(x,0,0)).z)<54.:fittings.entrance(b,x)
+ var door=b.transform*Vector3(x,0,0)
+ var opposite=door.x<0. and Pharmacy.in_frontage(door.z)
+ var bulb=Color("#ffebaa") if opposite else amber
+ b.box(Vector3(x,2.51,.3),Vector3(.31,.14,.23),bulb,146 if opposite else 0,1.52 if opposite else .9)
+ if abs(door.z)<54.:fittings.entrance(b,x)
  var p=b.transform*Vector3(x,2.4,.51)
  # Exclude the end-of-street backdrop, which faces along the tram tracks.
- if abs(p.z)<60:approach(b.transform*Vector3(x,0,0),1.32)
+ if abs(p.z)<60:approach(door,1.32)
  if abs(p.z)<48 and abs(p.x)<16:
-  w.lamp(p,amber,1.22,5.)
-  w.glow(p,amber,2.3,.81)
-func storefront(bread):
- var color=Color("#276561") if bread else Color("#7d2320")
+  if opposite:
+   opposite_entrance=door
+   entrance_lamp=w.lamps.size()
+   w.halo.set_shader_parameter("entrance_bulb",p)
+  w.lamp(p,bulb,2.65 if opposite else 1.22,5.)
+  w.glow(p,bulb,3.35 if opposite else 2.3,1.38 if opposite else .81)
+func storefront(pharmacy):
  b.push(Vector3(-1.56,0,0))
- if bread:
-  b.box(Vector3(0,1.68,.37),Vector3(21.86,3.36,.91),color,4)
-  solid(Vector3(0,1.6,.47),Vector3(21.86,3.28,1.))
+ if pharmacy:
+  dispensary.build(w,b.transform)
  else:
-  store.build(w,b.transform,color)
+  store.build(w,b.transform,Color("#7d2320"))
  for i in range(-3,4):
-  if not bread and i==1:
-   approach(b.transform*Vector3(3.1,0,0),1.65)
-   # Consume both poster choices so the rest of the seeded street stays put.
+  if i==1:approach(b.transform*Vector3(3.1,0,0),1.65)
+  # Draw the original curtain and poster choices even for the new clear bays.
+  if pharmacy or i==1:
    for j in 2:randi_range(24,31)
+   if i!=1 and randf()<.68:randi_range(16,22)
    continue
   b.box(Vector3(i*3.1,1.66,.86),Vector3(2.96,2.17,.071),black,5)
   for j in range(2):
    b.signboard(Vector3(i*3.1+(j-.5)*1.414,1.67,.907),1.35,2.01,randi_range(24,31),.28 if i in [-2,-1] else .03,Color("#c59860") if i in [-2,-1] else Color("#243239"))
   for dy in [.66,2.29,2.7]:
    b.box(Vector3(i*3.1,dy,.94),Vector3(3.,.067,.086),metal,4)
-  if i==1:
-   approach(b.transform*Vector3(3.1,0,0),1.65)
-   b.box(Vector3(3.1,1.27,1.),Vector3(1.91,2.58,.22),Color("#304346"),4)
-   for x in [2.67,3.54]:
-    b.box(Vector3(x,1.43,1.121),Vector3(.72,1.84,.045),black,5)
-    b.rod(Vector3(x,1.,1.18),Vector3(x,1.51,1.18),.023,ivory)
-   b.signboard(Vector3(3.6,1.67,1.16),.52,.39,10)
-  else:
-   if randf()<.68:randi_range(16,22) # Keep the district's seeded layout.
-   var poster=[16,10,14,9,0,13,16] if bread else [9,15,10,18,0,14,12]
-   var offset=.65 if i%2 else -.65
-   if i in [-2,-1,0,2]:
-    Fixtures.paper(b,Vector3(i*3.1+offset,1.485,.941),.78,1.115,poster[i+3],.019*sin(i),.105,.016)
-   for dx in [-.737,.737]:pane(Vector3(i*3.1+dx,1.692,.998),1.44,1.961,2)
- fittings.shopfront(b,bread)
+  if randf()<.68:randi_range(16,22)
+  var poster=[9,15,10,18,0,14,12]
+  var offset=.65 if i%2 else -.65
+  if i in [-2,-1,0,2]:
+   Fixtures.paper(b,Vector3(i*3.1+offset,1.485,.941),.78,1.115,poster[i+3],.019*sin(i),.105,.016)
+  for dx in [-.737,.737]:pane(Vector3(i*3.1+dx,1.692,.998),1.44,1.961,2)
+ fittings.shopfront(b,pharmacy)
  b.box(Vector3(0,3.1,1.4),Vector3(22.,.27,2.9),concrete,1)
  b.box(Vector3(0,3.27,1.46),Vector3(22.1,.16,2.96),snow,3)
- b.box(Vector3(0,3.81,2.61),Vector3(9.9,.97,.18),soot,4)
- b.signboard(Vector3(0,3.81,2.72),9.78,.895,6 if bread else 0,.72)
+ if not pharmacy:
+  b.box(Vector3(0,3.81,2.61),Vector3(9.9,.97,.18),soot,4)
+  b.signboard(Vector3(0,3.81,2.72),9.78,.895,0,.72)
  b.box(Vector3(0,4.32,2.59),Vector3(9.97,.073,.28),snow,3)
  b.signboard(Vector3(8.92,2.89,2.9),2.71,.41,1,.28)
  b.signboard(Vector3(10.55,2.9,2.9),.43,.41,13,.28)
- var canopy=w.halos if bread else B.new(w.halo)
+ var canopy=w.halos if pharmacy else B.new(w.halo)
  for x in [-6.,3.1]:
   var pos=b.transform*Vector3(x,2.81,2.08)
-  var c=amber if bread else cyan
-  var broken=not bread and x>0
-  b.box(Vector3(x,2.91,2.08),Vector3(1.44,.115,.26),c,0 if bread else 145,-1.2 if broken else 1.25)
-  if not bread:store.canopy_lamps.append(w.lamps.size())
+  var c=amber if pharmacy else cyan
+  var broken=not pharmacy and x>0
+  b.box(Vector3(x,2.91,2.08),Vector3(1.44,.115,.26),c,0 if pharmacy else 145,-1.2 if broken else 1.25)
+  if not pharmacy:store.canopy_lamps.append(w.lamps.size())
   w.lamp(pos,c,1.91,7.,broken)
   w.glow(pos,c,3.8,-1. if broken else .85,false,canopy)
- if not bread:
+ if not pharmacy:
   store.canopy_glow=canopy.finish(w,"Гастроном • lamp halos")
   store.canopy_glow.extra_cull_margin=6
  b.pop()
@@ -466,7 +479,7 @@ func streetlights():
     b.pop()
  for side in [-1,1]:
   for z in range(-46,48,2):
-   # Reuse the displaced railing panels along the tram near the bakery.
+   # Reuse the displaced railing panels near the pharmacy.
    if z not in [-10,-8,-6] and ((z+2)%14<4 or (side==1 and z in range(14,24))):continue
    if snow_edge(Vector3(side*6.,0,z))<1.26:continue
    b.push(Vector3(side*6.,.01,z))
@@ -746,7 +759,7 @@ func vehicles():
  preload("res://ambulance.gd").new().build(self)
  flush("RAF ambulance")
 func tram():
- b.push(Vector3(1.6,0,-2.5))
+ b.push(TRAM)
  var cream=Color("#dac8a6")
  var red=Color("#b32f1c")
  var pale=Color("#ffdd99")

@@ -122,8 +122,8 @@ func skirt(s):
   var start=b.vertices.size()
   for t in [a,d]:
    var z=1.33+.47*cos(t)
-   for y in [TYRE_Y+.47*sin(t),.859]:
-    b.vertex(Vector3(s*.979,y,z),Vector3.RIGHT*s,RED,Vector2.ZERO,Vector2(4,0))
+   b.vertex(Vector3(s*.979,TYRE_Y+.47*sin(t),z),Vector3.RIGHT*s,RED,Vector2.ZERO,Vector2(4,0))
+   b.vertex(Vector3(s*.979,.859,z),Vector3.RIGHT*s,RED,Vector2.ZERO,Vector2(4,0))
   b.face(start,start+1,start+3,start+2)
  b.box(Vector3(s*.978,.603,1.929),Vector3(.007,.51,.26),RED,4)
  b.box(Vector3(s*.978,.825,1.045),Vector3(.007,.068,.59),RED,4)

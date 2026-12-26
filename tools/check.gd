@@ -55,8 +55,123 @@ func check_approaches():
    await frames(70)
    key(KEY_W,false)
    await frames(15)
-   var hatch=w.Ambulance.PARK+Vector3.BACK*(2.46+.29)
+   var hatch=w.Ambulance.PARK+Vector3.BACK*(2.46+w.PLAYER_RADIUS)
    check(w.player.position.distance_to(hatch)<.06,"Reach the ambulance hatch from the stretcher")
+
+func check_vrach():
+ var v=w.get_node("Vrach")
+ v.rng.seed=1234
+ w.yaw=-PI/2.
+ w.pitch=-.06
+ w.player.velocity=Vector3.ZERO
+ w.player.position=Vector3(-6.,.025,-.46)
+ await frames(10)
+ var start=v.clock
+ await frames(30)
+ check(v.clock==start,"Vrach waits when viewed from across the street")
+ w.player.position=Vector3(7.,.025,-.46)
+ await frames(110)
+ check(v.speed>0. and v.actor.position.x>3.1,"Watching the pharmacy starts Vrach walking along the counter")
+ w.yaw=PI/2.
+ await frames(10)
+ var paused=v.actor.transform
+ start=v.clock
+ await frames(40)
+ check(v.clock==start and v.actor.transform==paused,"Vrach pauses in place when the camera turns away")
+ w.player.position=v.actor.to_global(Vector3(0,0,-.8))
+ w.yaw=0.
+ await frames(45)
+ var gap=w.player.position.distance_to(v.actor.global_position)
+ check(v.clock>start and v.speed==0. and gap>=.63,"Vrach stops for Mikhail in the aisle")
+ w.player.position=Vector3(7.,.025,-.46)
+ w.yaw=-PI/2.
+ var contacts=[]
+ var returned=false
+ for i in 900:
+  await process_frame
+  if v.state==v.GRAB and absf(v.elapsed-19./30.)<.001:
+   var grip=v.actor.hands[1][0].to_global(v.GRIP)
+   check(v.shelves.has(v.target) and grip.distance_to(v.to_global(v.target))<.015,"Vrach reaches stocked shelf "+str(v.target))
+   contacts.append(v.target)
+  if contacts.size()==2 and v.state==v.COUNTER:
+   returned=v.actor.basis.z.z<-.99
+   break
+ check(returned and contacts[0].x!=contacts[1].x and contacts[0].y!=contacts[1].y,"Vrach turns back after visiting different cabinets and heights")
+ check(not v.visiting and not v.greeting.playing,"Watching from outside never triggers the greeting")
+
+func check_greeting():
+ var v=w.get_node("Vrach")
+ for count in [1,2]:
+  # Walk across the inner edge of the doorway, then look back outside.
+  v.rng.seed=2 if count==1 else 0
+  w.player.position=Vector3(14.35,.025,-.46)
+  w.player.velocity=Vector3.RIGHT*w.WALK_SPEED
+  w.yaw=-PI/2.
+  await frames(6)
+  check(v.visiting and v.grabs_left==count,"Doorway starts a visit with %d grabs"%count)
+  w.yaw=PI/2.
+  var contacts=0
+  for i in 1800:
+   await process_frame
+   if v.state==v.GRAB and absf(v.elapsed-19./30.)<.001:contacts+=1
+   if v.greeting.playing:break
+  var at_window=v.actor.global_position.distance_to(Vector3(22.03,.018,1.48))<.02
+  check(v.state==v.WAIT and at_window and contacts==count and v.actor.basis.z.z<-.99,"Vrach faces the hall at Выдача лекарств after %d grabs"%contacts)
+  check(v.greeting.playing and v.greeting.stream.loop_mode==AudioStreamWAV.LOOP_DISABLED and v.greeting.global_position.distance_to(v.actor.head.global_position)<.02,"Non-looping greeting from Vrach at the window")
+  await frames(140)
+  check(v.state==v.WAIT,"Vrach stays at the window during the visit")
+  w.player.position=Vector3(12.,.025,-.46)
+  await frames(150)
+  check(not v.visiting and not v.greeting.playing and absf(v.actor.position.z-v.AISLE_Z)<.01,"Leaving resets Vrach for the next visit")
+
+func check_closed_pharmacy():
+ var shop=w.district.dispensary
+ check(not shop.opened and not w.has_node("Vrach") and not w.vrach,"No doctor before the floating body")
+ var lit=0
+ for i in w.lamps.size():
+  var lamp=w.lamps[i]
+  if lamp.x>11. and shop.in_frontage(lamp.z) and is_equal_approx(lamp.y,2.81) and w.energy[i].x>0.:lit+=1
+ check(lit==2,"Both pharmacy canopy lamps stay on behind closed doors")
+ var index=w.district.entrance_lamp
+ var entrance=w.district.opposite_entrance
+ check(entrance.is_equal_approx(Vector3(-14.23,0,-2.8)) and w.lamps[index].x<0. and is_equal_approx(w.lamps[index].z,entrance.z),"Warm entrance faces the pharmacy across the road")
+ var color=w.energy[index]
+ check(color.x>2. and color.x>color.y and color.y>color.z and color.z>1.5,"Entrance lamp is bright yellow-white")
+ for lateral in [-.58,0.,.58]:
+  var pos=Vector3(12.45,.025,shop.DOOR_Z+lateral)
+  check(w.player.test_move(Transform3D(Basis.IDENTITY,pos),Vector3.RIGHT*2.1),"Closed pharmacy blocks entry at "+str(lateral))
+
+func check_pharmacy():
+ # The grocery and conversation checks exercise the flashlight trigger.
+ w.district.dispensary.open()
+ await check_vrach()
+ await check_greeting()
+ # Walk up the cleared path, round the right end of the counter, then
+ # cross the tracks to the apartment steps. Pass behind Vrach at the window.
+ w.player.position=Vector3(7.,.025,-.46)
+ w.player.velocity=Vector3.ZERO
+ await frames(10)
+ var before=w.tracks.current
+ var v=w.get_node("Vrach")
+ for goal in [Vector3(19.8,0,-.46),Vector3(19.8,0,5.),Vector3(22.85,0,5.),
+   Vector3(22.85,0,-6.),Vector3(22.85,0,5.),Vector3(19.8,0,5.),
+   Vector3(19.8,0,-.46),Vector3(12.5,0,-.46),Vector3(-12.5,0,w.district.opposite_entrance.z)]:
+  var offset=goal-w.player.position
+  w.yaw=atan2(-offset.x,-offset.z)
+  key(KEY_W)
+  await frames(roundi(offset.length()*60./w.WALK_SPEED))
+  key(KEY_W,false)
+  await frames(16)
+  check(w.player.position.distance_to(goal)<.08,"Pharmacy route to "+str(goal)+" reached "+str(w.player.position))
+  if goal==Vector3(19.8,0,-.46) and v.state!=v.WAIT:
+   for i in 1800:
+    if v.state==v.WAIT:break
+    await process_frame
+   check(v.state==v.WAIT,"Walking in from the street triggers the greeting")
+ check(before==w.tracks.current and not w.visited_grocery and not w.interaction.visible,"Dry pharmacy floor and no grocery event")
+ for obstacle in [[10.,-3.56,5.],[19.,-.46,4.],[22.7,-6.,2.]]:
+  var pos=Vector3(obstacle[0],.025,obstacle[1])
+  check(w.player.test_move(Transform3D(Basis.IDENTITY,pos),Vector3.RIGHT*obstacle[2]),"Pharmacy window, counter or cabinet collision from "+str(pos))
 
 func check_ambulance():
  var van=w.get_node("RAF ambulance")
@@ -112,6 +227,7 @@ func exercise():
  if w.opening!=null:w.begin_play(true)
  check(w.player==original and last_pos.distance_to(w.player.position)<.02 and abs(last_heading-w.facing)<.01,"Same officer, position and heading")
  await frames(45)
+ check_closed_pharmacy()
  var spawn=w.player.position
  var body=w.film.props.stretcher
  print("Spawn ",spawn," looking ",w.facing," camera ",w.cam.global_position," distance ",w.camera_distance)
@@ -128,7 +244,7 @@ func exercise():
  await frames(70)
  key(KEY_W,false)
  await frames(12)
- check(abs(w.player.position.x+12.1)<.04,"Stretcher collision "+str(w.player.position))
+ check(abs(w.player.position.x-(w.film.BED.x+.33+w.PLAYER_RADIUS))<.04,"Stretcher collision "+str(w.player.position))
  check(w.tracks.current==start_tracks,"No snow tracks on the cleared pavement")
  w.yaw=2.39 # Back out diagonally into the snow.
  key(KEY_S)
@@ -145,6 +261,7 @@ func exercise():
  key(KEY_SPACE,false)
  await frames(10)
  check(w.opening==null and w.player.position.distance_to(spawn)<.01 and abs(w.facing-last_heading)<.01,"Skip reaches same starting state")
+ check_closed_pharmacy()
  start_tracks=w.tracks.current
  key(KEY_S)
  await frames(130)
@@ -153,6 +270,7 @@ func exercise():
  check(w.player.position.distance_to(spawn)>3.9,"Free movement from skipped intro "+str(w.player.position))
  check(w.tracks.current!=start_tracks,"Tracks resume upon leaving the clearing")
  await check_approaches()
+ await check_pharmacy()
  # Original street regression route begins beside the patrol car.
  w.player.position=Vector3(3.43,.04,35.)
  w.yaw=0.
@@ -192,11 +310,12 @@ func exercise():
  await frames(2825)
  key(KEY_W,false)
  check(w.player.position.z< -47. and w.player.position.z> -49.,"Walk full street to opposite barrier "+str(w.player.position))
- w.player.position=Vector3(1.6,.02,6.1)
+ var tram=w.district.TRAM
+ w.player.position=tram+Vector3(0,.02,8.6)
  key(KEY_W)
  await frames(95)
  key(KEY_W,false)
- check(w.player.position.z>4.65 and w.player.position.z<4.96,"Tram blocks player")
+ check(absf(w.player.position.z-tram.z-6.985-w.PLAYER_RADIUS)<.08,"Tram blocks player")
  w.yaw=PI
  w.update_camera(.1)
  check(w.camera_distance<.5,"Camera avoids tram")

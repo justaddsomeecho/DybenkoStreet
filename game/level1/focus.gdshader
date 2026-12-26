@@ -96,7 +96,7 @@ void fragment(){
  // floor height. Let the tolerance grow with distance to the eye.
  float plane_error=.004+.0014*abs(p.z);
  bool road=abs(world.y)<plane_error && abs(world.x)<5.65;
- bool shop=abs(world.y-.023)<plane_error && world.x>14.1 && world.x<24.75 && world.z>27.64 && world.z<48.28;
+ bool shop=abs(world.y-.023)<plane_error && world.x>14.1 && world.x<24.75 && ((world.z>27.64 && world.z<48.28) || abs(world.z+3.56)<10.93);
  if((road || shop) && -p.z<25. && radius<2.9){
   float mip=clamp(log2(max(.01,-p.z*.51)),.84,4.4);
   vec4 a=textureLod(field,world.xz*.198,mip);
